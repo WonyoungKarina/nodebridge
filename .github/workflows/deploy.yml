@@ -17,6 +17,7 @@ jobs:
           RIVET_NAMESPACE: default
           RIVET_TOKEN: ${{ secrets.RIVET_TOKEN }}
           RIVET_CLOUD_TOKEN: ${{ secrets.RIVET_CLOUD_TOKEN }}
+          SETUP_TOKEN: ${{ secrets.SETUP_TOKEN }}
           FILEBASE_KEY: ${{ secrets.FILEBASE_KEY }}
           FILEBASE_SECRET: ${{ secrets.FILEBASE_SECRET }}
           FILEBASE_BUCKET: ${{ secrets.FILEBASE_BUCKET }}
@@ -26,4 +27,5 @@ jobs:
             --env "FILEBASE_KEY=$FILEBASE_KEY" \
             --env "FILEBASE_SECRET=$FILEBASE_SECRET" \
             --env "FILEBASE_BUCKET=$FILEBASE_BUCKET" \
-            --env "APP_SECRET=$APP_SECRET"
+            --env "APP_SECRET=$APP_SECRET" \
+            --env "SETUP_TOKEN=$SETUP_TOKEN"

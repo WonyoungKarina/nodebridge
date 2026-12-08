@@ -134,6 +134,7 @@ function renderAuth(mode, code = "") {
   const subs = { login: "Sign in to your private transfer space.", setup: "Create the first admin account. This only works once.", register: "Create your account with an invite code." };
   const rows = [];
   if (mode === "register") rows.push(...field("Invite code", inp("invite", "text", "Paste your invite code", "off")));
+  if (mode === "setup") rows.push(...field("Setup token", inp("setupToken", "password", "One-time setup token", "off")));
   rows.push(...field("Username", inp("username", "text", "username", "username")));
   if (mode !== "login") rows.push(...field("Display name", inp("name", "text", "Your name", "name")));
   rows.push(...field("Password", inp("password", "password", mode === "login" ? "Password" : "At least 10 characters", mode === "login" ? "current-password" : "new-password")));
