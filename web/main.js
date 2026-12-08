@@ -152,15 +152,16 @@ async function renderApp(roomId, keyFromLink, seq) {
   if (!roomId) { const first = S.rooms.find((r) => r.kind === "self") || S.rooms[0]; if (first && !isMobile()) { history.replaceState(null, "", "#/r/" + first.id); roomId = first.id; } }
   if (seq !== S.seq) return;
   S.room = S.rooms.find((r) => r.id === roomId) || null;
-  const shell = h("div", { class: "shell" + (!S.room && isMobile() ? " open" : "") });
+  const shell = h("div", { class: "shell" + (!S.room && isMobile() ? " open" : "") + (prefs().sidebarCollapsed ? " collapsed" : "") });
   const scrim = h("div", { class: "scrim", onclick: () => shell.classList.remove("open") });
   const name = S.status.instanceName || "NodeBridge";
   const side = h("aside", { class: "side", "aria-label": t("rooms") },
     h("div", { class: "side-top" }, h("div", { class: "brand" }, logo(), h("span", { class: "bn" }, name)),
-      h("button", { class: "iconbtn", "aria-label": t("toggleTheme"), title: t("toggleTheme"), onclick: cycleTheme }, icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon"))),
-    h("div", { class: "side-actions" }, h("button", { class: "btn primary", onclick: newRoomDialog }, icon("plus"), t("newRoom")), h("button", { class: "btn", onclick: joinDialog }, icon("link"), t("join"))),
+      h("button", { class: "iconbtn side-toggle", "aria-label": t("collapseSide"), title: t("collapseSide"), "aria-expanded": String(!prefs().sidebarCollapsed), onclick: (e) => { const c = !shell.classList.contains("collapsed"); shell.classList.toggle("collapsed", c); e.currentTarget.setAttribute("aria-expanded", String(!c)); e.currentTarget.title = e.currentTarget.ariaLabel = t(c ? "expandSide" : "collapseSide"); savePrefs({ sidebarCollapsed: c }); } }, icon("sidebar")),
+      h("button", { class: "iconbtn theme-btn", "aria-label": t("toggleTheme"), title: t("toggleTheme"), onclick: cycleTheme }, icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon"))),
+    h("div", { class: "side-actions" }, h("button", { class: "btn primary", title: t("newRoom"), "aria-label": t("newRoom"), onclick: newRoomDialog }, icon("plus"), h("span", { class: "lbl" }, t("newRoom"))), h("button", { class: "btn", title: t("join"), "aria-label": t("join"), onclick: joinDialog }, icon("link"), h("span", { class: "lbl" }, t("join")))),
     h("h2", { class: "sect" }, t("rooms")),
-    h("nav", { class: "rooms" }, ...S.rooms.map((r) => h("a", { class: "room" + (S.room?.id === r.id ? " active" : ""), href: "#/r/" + r.id, "aria-current": S.room?.id === r.id ? "page" : null, onclick: () => shell.classList.remove("open") }, roomAv(r), h("span", { class: "rt" }, h("span", { class: "t" }, roomLabel(r)), h("span", { class: "s" }, r.kind === "self" ? t("yourDevices") : tn("members", r.members) + (r.history ? "" : " · " + t("noHistory"))))))),
+    h("nav", { class: "rooms" }, ...S.rooms.map((r) => h("a", { class: "room" + (S.room?.id === r.id ? " active" : ""), href: "#/r/" + r.id, title: roomLabel(r), "aria-current": S.room?.id === r.id ? "page" : null, onclick: () => shell.classList.remove("open") }, roomAv(r), h("span", { class: "rt" }, h("span", { class: "t" }, roomLabel(r)), h("span", { class: "s" }, r.kind === "self" ? t("yourDevices") : tn("members", r.members) + (r.history ? "" : " · " + t("noHistory"))))))),
     h("div", { class: "side-user" }, avatar(S.user.username, "md"),
       h("div", { class: "nm" }, h("b", {}, S.user.name || S.user.username), h("span", {}, "@" + S.user.username + (S.user.role === "admin" ? " · " + t("admin") : ""))),
       h("a", { class: "iconbtn", href: "#/settings", title: t("settings"), "aria-label": t("settings") }, icon("sliders")),
@@ -180,6 +181,10 @@ async function renderApp(roomId, keyFromLink, seq) {
   await openRoom(main, menuBtn);
 }
 
+// ---------- multi-select ----------
+const sel = { on: false, ids: new Set(), update() {} };
+function toggleSel(id, el) { sel.ids.has(id) ? sel.ids.delete(id) : sel.ids.add(id); el.classList.toggle("selected", sel.ids.has(id)); el.setAttribute("aria-selected", String(sel.ids.has(id))); sel.update(); }
+
 // ---------- room ----------
 function closeStream() { if (S.es) { S.es.close(); S.es = null; } }
 const getRoomKey = (room) => (S.keys[room.id] ? importKey(S.keys[room.id]) : null);
@@ -195,7 +200,27 @@ async function openRoom(main, menuBtn) {
     h("div", { class: "grow" }, h("h2", {}, roomLabel(room)), meta),
     h("button", { class: "btn sm", onclick: () => inviteDialog(room) }, icon("link"), room.kind === "self" ? t("devices") : t("invite")),
     h("button", { class: "iconbtn", title: t("roomSettings"), "aria-label": t("roomSettings"), onclick: () => roomSettings(room) }, icon("sliders")));
-  main.append(head, feed);
+  const selCount = h("b", { class: "selcount" });
+  const bAll = h("button", { class: "btn sm", onclick: () => { feed.querySelectorAll(".msg").forEach((el) => { sel.ids.add(el.dataset.id); el.classList.add("selected"); el.setAttribute("aria-selected", "true"); }); sel.update(); } }, icon("check"), h("span", { class: "lbl" }, t("selectAll")));
+  const bNone = h("button", { class: "btn sm", onclick: () => clearSel() }, h("span", { class: "lbl" }, t("selectNone")));
+  const ordered = async () => { const out = []; for (const m of S.msgs) if (sel.ids.has(m.id)) out.push({ m, p: await decryptMsg(m) }); return out; };
+  const bCopy = h("button", { class: "btn sm", onclick: async () => { const items = (await ordered()).filter((x) => x.p.t !== "bad"); if (!items.length) return; copy(items.map(({ p }) => (p.t === "text" ? p.text : p.t === "code" ? p.code : p.t === "file" ? p.name : "")).filter(Boolean).join("\n\n"), t("copiedN")); } }, icon("copy"), h("span", { class: "lbl" }, t("copy")));
+  const bDl = h("button", { class: "btn sm", onclick: async () => { const fs = (await ordered()).filter((x) => x.p.t === "file"); for (const { p } of fs) { try { saveBlob(await fetchFile(p), p.name); } catch (e) { toast(e.message, "bad"); } } } }, icon("download"), h("span", { class: "lbl" }, t("download")));
+  const bDel = h("button", { class: "btn sm danger", onclick: async () => {
+    const items = await ordered(); const mineOnes = items.filter(({ m }) => m.from === S.user.id || S.user.role === "admin");
+    if (!mineOnes.length) { toast(t("cantDeleteOthers"), "bad"); return; }
+    if (!(await confirmDlg(t("deleteSelected"), tn("deleteSelectedConfirm", mineOnes.length), t("delete")))) return;
+    let n = 0; for (const { m, p } of mineOnes) { try { if (p.t === "file") await api("files/delete", { id: p.fid }).catch(() => {}); await api("rooms/delete-message", { roomId: room.id, id: m.id }); sel.ids.delete(m.id); n++; } catch (e) { toast(e.message, "bad"); } }
+    toast(tn("deletedN", n), "ok"); sel.update();
+  } }, icon("trash"), h("span", { class: "lbl" }, t("delete")));
+  const selbar = h("div", { class: "head selbar hidden", role: "toolbar", "aria-label": t("selectMode") }, h("button", { class: "iconbtn", title: t("done"), "aria-label": t("done"), onclick: () => exitSel() }, icon("x")), selCount, h("span", { class: "sp" }), bAll, bNone, bCopy, bDl, bDel);
+  const clearSel = () => { sel.ids.clear(); feed.querySelectorAll(".msg.selected").forEach((el) => { el.classList.remove("selected"); el.setAttribute("aria-selected", "false"); }); sel.update(); };
+  const exitSel = () => { sel.on = false; clearSel(); feed.classList.remove("selecting"); head.classList.remove("hidden"); selbar.classList.add("hidden"); };
+  sel.enter = () => { sel.on = true; feed.classList.add("selecting"); head.classList.add("hidden"); selbar.classList.remove("hidden"); sel.update(); };
+  sel.update = async () => { const ids = [...sel.ids].filter((id) => S.msgs.some((m) => m.id === id)); sel.ids = new Set(ids); selCount.textContent = tn("selCount", ids.length); const hasFile = (await ordered()).some((x) => x.p.t === "file"); const none = !ids.length; bCopy.disabled = bDel.disabled = none; bDl.disabled = !hasFile; bNone.disabled = none; };
+  sel.ids = new Set(); sel.on = false;
+  head.insertBefore(h("button", { class: "iconbtn", title: t("selectMode"), "aria-label": t("selectMode"), onclick: () => sel.enter() }, icon("checks")), head.querySelector(".iconbtn:last-child"));
+  main.append(head, selbar, feed);
   const renderMeta = () => meta.replaceChildren(chip(t("e2eOn"), "ok"), chip(room.history ? t("historyOn") : t("noHistory")),
     prefs().showPresence ? chip(S.online.length ? tn("online", S.online.length) + ": " + S.online.map((o) => o.name).join(", ") : tn("online", 0)) : null);
   renderMeta(); S.renderMeta = renderMeta;
@@ -209,6 +234,8 @@ async function openRoom(main, menuBtn) {
   main.append(composer.queue, composer.el, composer.drop);
   setupDrop(main, composer);
   await refreshMessages(room, feed);
+  if (room.kind === "self" && S.msgs.length && (await Promise.all(S.msgs.map(decryptMsg))).every((p) => p.t === "bad"))
+    main.insertBefore(h("div", { class: "keywarn", role: "status" }, icon("lock"), h("span", {}, t("allBadHint")), h("button", { class: "btn sm", onclick: () => { delete S.keys[room.id]; saveKeys(); S.route(); } }, t("reenterPass"))), feed);
   openStream(room, feed);
 }
 function askSelfPass(room) {
@@ -279,7 +306,14 @@ async function appendMsg(feed, m, bulk = false) {
   const el = h("div", { class: "msg" + (cont ? " cont" : "") + (mine ? " mine" : ""), "data-id": m.id },
     cont ? h("span", { class: "av-gap" }) : avatar(m.fromName),
     h("div", { class: "mb" }, cont ? null : h("div", { class: "mh" }, h("b", {}, m.fromName + (mine ? " " + t("you") : "")), h("time", {}, fmtTime(m.ts)), m.exp ? h("span", { class: "burn" }, icon("clock"), t("disappears") + " " + fmtDT(m.exp)) : null), body), acts);
+  el.setAttribute("aria-selected", "false");
+  el.prepend(h("span", { class: "selbox", "aria-hidden": "true" }, icon("check")));
+  el.addEventListener("click", (e) => { if (!sel.on) return; e.preventDefault(); e.stopPropagation(); toggleSel(m.id, el); }, true);
+  let lp; const cancelLp = () => clearTimeout(lp);
+  el.addEventListener("touchstart", () => { if (sel.on) return; lp = setTimeout(() => { sel.enter(); toggleSel(m.id, el); navigator.vibrate?.(15); }, 550); }, { passive: true });
+  ["touchend", "touchmove", "touchcancel"].forEach((ev) => el.addEventListener(ev, cancelLp, { passive: true }));
   feed.append(el);
+  if (sel.on && sel.ids.has(m.id)) el.classList.add("selected");
   if (!bulk && (near || mine)) feed.scrollTop = feed.scrollHeight;
   if (!bulk && !mine) notifyIncoming(m, p, S.room);
 }
@@ -312,16 +346,14 @@ function xhrPut(url, data, onprog, signal) {
     x.send(data);
   });
 }
-async function uploadFile(file, room, composer) {
+async function uploadFile(file, room, ui, ttl = 0) {
   const pf = prefs(), CHUNK = pf.chunkMB * 1024 * 1024;
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
   const raw = b64e(await crypto.subtle.exportKey("raw", key));
   const chunks = Math.max(1, Math.ceil(file.size / CHUNK));
   const encSize = file.size + chunks * 28;
-  const ctrl = new AbortController();
-  const bar = h("i"), status = h("div", { class: "fs" }, t("preparing"));
-  const item = h("div", { class: "qitem" }, h("span", { class: "fi" }, icon("file")), h("div", { class: "grow" }, h("div", { class: "fn" }, file.name), status, h("div", { class: "bar" }, bar)), h("button", { class: "iconbtn", "aria-label": t("cancel"), onclick: () => ctrl.abort() }, icon("x")));
-  composer.queue.append(item);
+  const ctrl = ui.ctrl, bar = ui.bar, status = ui.status;
+  status.classList.remove("bad"); status.textContent = t("preparing"); bar.style.width = "0%";
   try {
     const init = await api("files/init", { roomId: room.id, size: encSize, chunks, days: pf.fileRetentionDays });
     const prog = new Array(chunks).fill(0);
@@ -339,12 +371,12 @@ async function uploadFile(file, room, composer) {
     };
     await Promise.all(Array.from({ length: Math.min(pf.uploadConcurrency, chunks) }, worker));
     await api("files/complete", { id: init.id });
-    await sendPayload(room, { t: "file", fid: init.id, name: file.name, mime: file.type || "application/octet-stream", size: file.size, chunks, fk: raw });
+    await sendPayload(room, { t: "file", fid: init.id, name: file.name, mime: file.type || "application/octet-stream", size: file.size, chunks, fk: raw }, ttl);
     status.textContent = t("sent"); bar.style.width = "100%";
-    setTimeout(() => item.remove(), 900);
+    return true;
   } catch (e) {
     status.textContent = e.message; status.classList.add("bad"); toast(e.message, "bad");
-    setTimeout(() => item.remove(), 6000);
+    return false;
   }
 }
 async function fetchFile(p, onprog) {
@@ -408,18 +440,48 @@ function buildComposer(room) {
   const ttlOpts = [[0, t("keep")], [3600, t("ttl1h")], [86400, t("ttl1d")], [604800, t("ttl7d")]];
   const ttl = h("select", { class: "select sm", title: t("selfDestruct"), "aria-label": t("selfDestruct") }, ...ttlOpts.map(([v, l]) => h("option", { value: v, selected: v === prefs().defaultTtl }, l)));
   const box = h("div", { class: "cbox" });
-  const fileIn = h("input", { type: "file", multiple: true, class: "hidden", onchange: () => { for (const f of fileIn.files) uploadFile(f, room, comp); fileIn.value = ""; } });
+  const fileIn = h("input", { type: "file", multiple: true, class: "hidden", onchange: () => { stageFiles([...fileIn.files]); fileIn.value = ""; } });
   const t1 = h("button", { class: "tabbtn", type: "button", role: "tab", onclick: () => setMode("text") }, t("message")), t2 = h("button", { class: "tabbtn", type: "button", role: "tab", onclick: () => setMode("code") }, icon("code"), t("code"));
   const extra = h("div", { class: "cextra hidden" }, lang, title);
   function setMode(m) { mode = m; box.classList.toggle("code", m === "code"); t1.setAttribute("aria-selected", String(m === "text")); t2.setAttribute("aria-selected", String(m === "code")); extra.classList.toggle("hidden", m !== "code"); ta.placeholder = ph(); ta.rows = m === "code" ? 6 : 1; autosize(); ta.focus(); }
+  // ---- staging tray: files wait here until Send ----
+  const tray = h("div", { class: "queue hidden", role: "list", "aria-label": t("pendingFiles") });
+  const staged = []; let sending = false, seq = 0;
+  const syncTray = () => tray.classList.toggle("hidden", !staged.length);
+  const isImg = (f) => /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(f.type);
+  function removeItem(it) { const i = staged.indexOf(it); if (i >= 0) staged.splice(i, 1); if (it.url) URL.revokeObjectURL(it.url); it.el.remove(); syncTray(); }
+  function stageFiles(files) {
+    for (const file of files) {
+      const it = { file, ctrl: new AbortController(), bar: h("i"), status: h("div", { class: "fs" }, fmtBytes(file.size)) };
+      let thumb;
+      if (isImg(file)) { it.url = URL.createObjectURL(file); thumb = h("div", { class: "qthumb" }, h("img", { src: it.url, alt: file.name })); }
+      else thumb = h("div", { class: "qthumb ic" }, icon("file"));
+      const rm = h("button", { class: "qrm", type: "button", title: t("removeAttachment"), "aria-label": t("removeAttachment") + ": " + file.name, onclick: () => { if (sending && it.busy) it.ctrl.abort(); else removeItem(it); } }, icon("x"));
+      it.rm = rm;
+      it.el = h("div", { class: "qcard", role: "listitem" }, thumb, rm, h("div", { class: "qmeta" }, h("div", { class: "fn", title: file.name }, file.name), it.status), h("div", { class: "bar" }, it.bar));
+      staged.push(it); tray.append(it.el);
+    }
+    syncTray();
+  }
   const send = async () => {
-    const v = ta.value; if (!v.trim()) return;
-    ta.disabled = true;
-    try {
-      const payload = mode === "code" ? { t: "code", code: v, lang: lang.value, title: title.value.trim() } : { t: "text", text: v };
-      await sendPayload(room, payload, +ttl.value); ta.value = ""; autosize();
-    } catch (e) { toast(e.message, "bad"); }
-    ta.disabled = false; ta.focus();
+    if (sending) return;
+    const v = ta.value;
+    if (!v.trim() && !staged.length) return;
+    sending = true; ta.disabled = true;
+    let ok = true;
+    for (const it of [...staged]) {
+      it.busy = true; it.ctrl = new AbortController(); it.el.classList.add("sending");
+      const r = await uploadFile(it.file, room, it, +ttl.value);
+      it.busy = false; it.el.classList.remove("sending");
+      if (r) setTimeout(() => removeItem(it), 700); else { ok = false; it.el.classList.add("failed"); }
+    }
+    if (ok && v.trim()) {
+      try {
+        const payload = mode === "code" ? { t: "code", code: v, lang: lang.value, title: title.value.trim() } : { t: "text", text: v };
+        await sendPayload(room, payload, +ttl.value); ta.value = ""; autosize();
+      } catch (e) { toast(e.message, "bad"); }
+    }
+    sending = false; ta.disabled = false; ta.focus();
   };
   const autosize = () => { ta.style.height = "auto"; if (mode === "text") ta.style.height = Math.min(ta.scrollHeight, 220) + "px"; };
   ta.addEventListener("input", autosize);
@@ -430,10 +492,10 @@ function buildComposer(room) {
   });
   ta.addEventListener("paste", (e) => {
     const files = [...(e.clipboardData?.files || [])];
-    if (files.length) { e.preventDefault(); files.forEach((f) => uploadFile(f.name === "image.png" ? new File([f], "screenshot-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "") + ".png", { type: f.type }) : f, room, comp)); }
+    if (files.length) { e.preventDefault(); stageFiles(files.map((f) => (/^image\.\w+$/.test(f.name) ? new File([f], "screenshot-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "") + "-" + (++seq) + "." + (f.type.split("/")[1] || "png").replace("jpeg", "jpg"), { type: f.type }) : f))); }
   });
   box.append(ta, h("div", { class: "ctools" }, h("button", { class: "iconbtn", type: "button", title: t("attach"), "aria-label": t("attach"), onclick: () => fileIn.click() }, icon("clip")), h("div", { class: "tabs", role: "tablist" }, t1, t2), extra, h("span", { class: "sp" }), ttl, h("button", { class: "btn primary sm", type: "button", onclick: send }, icon("send"), t("send"))), fileIn);
-  const comp = { el: h("div", { class: "composer" }, box), queue: h("div", { class: "queue" }), drop: h("div", { class: "drop hidden" }, h("span", {}, t("dropHere"))), setMode };
+  const comp = { el: h("div", { class: "composer" }, box), queue: tray, stageFiles, drop: h("div", { class: "drop hidden" }, h("span", {}, t("dropHere"))), setMode };
   setMode("text");
   if (!isMobile()) setTimeout(() => ta.focus(), 50);
   return comp;
@@ -443,7 +505,7 @@ function setupDrop(main, comp) {
   main.addEventListener("dragenter", (e) => { if (e.dataTransfer?.types?.includes("Files")) { depth++; comp.drop.classList.remove("hidden"); } });
   main.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; comp.drop.classList.add("hidden"); } });
   main.addEventListener("dragover", (e) => e.preventDefault());
-  main.addEventListener("drop", (e) => { e.preventDefault(); depth = 0; comp.drop.classList.add("hidden"); for (const f of e.dataTransfer.files) uploadFile(f, S.room, comp); });
+  main.addEventListener("drop", (e) => { e.preventDefault(); depth = 0; comp.drop.classList.add("hidden"); comp.stageFiles([...e.dataTransfer.files]); });
 }
 
 // ---------- realtime ----------

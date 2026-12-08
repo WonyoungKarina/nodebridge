@@ -91,7 +91,7 @@ const members = async (roomId, uid) => {
 };
 
 const api = {
-  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.0.0" }),
+  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.1.0" }),
   setup: async (b, u, req, res) => {
     const want = Buffer.from(process.env.SETUP_TOKEN || ""), got = Buffer.from(String(b.setupToken || ""));
     if (!want.length || want.length !== got.length || !timingSafeEqual(want, got)) throw Object.assign(new Error("Invalid setup token"), { code: "forbidden", status: 403 });

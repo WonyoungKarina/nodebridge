@@ -1,6 +1,6 @@
 {
   "name": "nodebridge",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -18,5 +18,8 @@
     "esbuild": "^0.25.0",
     "highlight.js": "^11.10.0",
     "qrcode-generator": "^2.0.4"
+  },
+  "bin": {
+    "nodebridge": "cli/nodebridge.mjs"
   }
 }

@@ -28,9 +28,9 @@ const PREF_SPEC = {
   lang: ["default", "zh", "en", "auto"], theme: ["system", "light", "dark"], accent: ["signal", "teal", "blue", "green", "rose"],
   density: ["comfortable", "compact"], fontSize: ["s", "m", "l"], timeFormat: ["12", "24"],
 };
-const PREF_BOOL = ["reduceMotion", "historyDefault", "enterToSend", "sound", "notify", "notifyPreview", "autoPreviewImages", "askSavePath", "showPresence"];
+const PREF_BOOL = ["reduceMotion", "historyDefault", "enterToSend", "sound", "notify", "notifyPreview", "autoPreviewImages", "askSavePath", "showPresence", "sidebarCollapsed"];
 const PREF_NUM = { defaultTtl: [0, 604800], fileRetentionDays: [0, 3650], autoPreviewMaxMB: [1, 100], uploadConcurrency: [1, 6], chunkMB: [4, 32] };
-export const PREF_DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
+export const PREF_DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, sidebarCollapsed: false, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
 function cleanPrefs(inp, base) {
   const o = { ...base };
   for (const [k, vals] of Object.entries(PREF_SPEC)) if (vals.includes(inp?.[k])) o[k] = inp[k];

@@ -25,7 +25,7 @@ const ZH = {
   decryptingImage: "正在解密图片…", preview: "预览", encrypted: "已加密",
   // composer
   composerPh: "输入消息，粘贴截图，或拖入文件…", composerCode: "粘贴代码。Ctrl+Enter 发送。", composerAria: "消息输入框", message: "消息", code: "代码", attach: "添加附件", send: "发送", autoDetect: "自动识别", codeLang: "代码语言", filenameOpt: "文件名（可选）",
-  selfDestruct: "自动销毁", keep: "永久保留", ttl1h: "1 小时后", ttl1d: "1 天后", ttl7d: "7 天后", dropHere: "松开以加密并发送",
+  selfDestruct: "自动销毁", keep: "永久保留", ttl1h: "1 小时后", ttl1d: "1 天后", ttl7d: "7 天后", dropHere: "松开以添加到待发送", pendingFiles: "待发送附件", collapseSide: "收起侧边栏", expandSide: "展开侧边栏", selectMode: "多选", selectAll: "全选", selectNone: "取消选择", copiedN: "已复制所选内容", cantDeleteOthers: "只能删除你自己的消息。", deleteSelected: "删除所选消息", selCount: "已选 {n} 条", deleteSelectedConfirm: "为所有人删除选中的 {n} 条消息？此操作无法撤销。", deletedN: "已删除 {n} 条", removeAttachment: "移除附件", allBadHint: "此频道的消息都无法解密。这台设备上的口令可能与发送消息的设备不同。", reenterPass: "重新输入口令",
   // dialogs
   roomName: "房间名称", roomNamePh: "例如：Windows 开发机", keepHistory: "保留消息历史", keepHistoryHint: "加密消息会被保存，新成员可以查看。", inviteLink: "邀请链接", pasteInvitePh: "粘贴邀请链接", notInvite: "这不是房间邀请链接",
   useOtherDevice: "在其他设备上使用", useOtherDeviceText: "在另一台机器上登录同一账号，打开“我的设备”并输入相同口令。Windows 命令行工具的用法相同。", inviteTo: "邀请加入", inviteNote: "任何持有此链接且有账号的人都能阅读该房间。密钥位于 # 之后，服务器不会收到。请通过可信渠道分享。", inviteCopied: "邀请链接已复制", noKeyHere: "这台设备没有该房间的密钥。",
@@ -89,7 +89,7 @@ const EN = {
   preparing: "Preparing…", encUploading: "Encrypting & uploading", sent: "Sent", uploadFailed: "Upload failed", uploadNet: "Upload network error. Check bucket CORS.", downloadFailed: "Download failed. The file may have expired.", downloaded: "Downloaded",
   decryptingImage: "Decrypting image…", preview: "Preview", encrypted: "encrypted",
   composerPh: "Message, paste a screenshot, or drop files…", composerCode: "Paste code. Ctrl+Enter to send.", composerAria: "Message input", message: "Message", code: "Code", attach: "Attach files", send: "Send", autoDetect: "auto-detect", codeLang: "Code language", filenameOpt: "filename (optional)",
-  selfDestruct: "Self-destruct", keep: "Keep", ttl1h: "1 hour", ttl1d: "1 day", ttl7d: "7 days", dropHere: "Drop to encrypt & send",
+  selfDestruct: "Self-destruct", keep: "Keep", ttl1h: "1 hour", ttl1d: "1 day", ttl7d: "7 days", dropHere: "Drop to add to this message", pendingFiles: "Attachments to send", collapseSide: "Collapse sidebar", expandSide: "Expand sidebar", selectMode: "Select messages", selectAll: "Select all", selectNone: "Clear selection", copiedN: "Copied selection", cantDeleteOthers: "You can only delete your own messages.", deleteSelected: "Delete selected messages", selCount: ["{n} selected", "{n} selected"], deleteSelectedConfirm: ["Delete {n} message for everyone? This can't be undone.", "Delete {n} messages for everyone? This can't be undone."], deletedN: ["Deleted {n} message", "Deleted {n} messages"], removeAttachment: "Remove attachment", allBadHint: "None of the messages in this channel can be decrypted. The passphrase on this device may differ from the one used when they were sent.", reenterPass: "Re-enter passphrase",
   roomName: "Room name", roomNamePh: "e.g. Windows dev box", keepHistory: "Keep message history", keepHistoryHint: "Encrypted messages are stored so newcomers can catch up.", inviteLink: "Invite link", pasteInvitePh: "Paste an invite link", notInvite: "That isn't a room invite link",
   useOtherDevice: "Use on another device", useOtherDeviceText: "Sign in with your account on the other machine, open My devices and enter the same passphrase. The Windows CLI works the same way.", inviteTo: "Invite to", inviteNote: "Anyone with this link who has an account can read this room. The key is in the link after the #, so the server never receives it. Share it over a trusted channel.", inviteCopied: "Invite link copied", noKeyHere: "This device has no key for the room.",
   members: "Members", clearMessages: "Clear messages", clearConfirm: "Delete all messages in this room for everyone? This can't be undone.", cleared: "Cleared", leaveRoom: "Leave room", leaveConfirm: "Leave this room? You will need the invite link to return.",
@@ -135,7 +135,7 @@ ZH.online = "{n} 人在线"; EN.online = ["{n} online", "{n} online"];
 const DICT = { zh: ZH, en: EN };
 
 // ---------- preferences cache (mirrors the server-side prefs) ----------
-const DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
+const DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, sidebarCollapsed: false, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
 let P = { ...DEFAULTS };
 let serverLang = "zh";
 let resolved = "zh";
