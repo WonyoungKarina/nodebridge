@@ -39,6 +39,7 @@ function showLink(url, link, onDone) {
 }
 
 export async function linkSection(box, flash) {
+  try { const m = await api("me"); if (m.user) S.user = { ...S.user, ...m.user }; } catch {}
   const mode = S.user.linkAllowed, off = S.user.linkOptOut;
   const list = h("div", { class: "linklist" });
   const load = async () => {
