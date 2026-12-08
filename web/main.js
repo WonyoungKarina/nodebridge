@@ -492,7 +492,7 @@ function buildComposer(room) {
   });
   ta.addEventListener("paste", (e) => {
     const files = [...(e.clipboardData?.files || [])];
-    if (files.length) { e.preventDefault(); stageFiles(files.map((f) => (/^image\.\w+$/.test(f.name) ? new File([f], "screenshot-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "") + "-" + (++seq) + "." + (f.type.split("/")[1] || "png").replace("jpeg", "jpg"), { type: f.type }) : f))); }
+    if (files.length) { e.preventDefault(); stageFiles(files.map((f) => (/^image\.\w+$/.test(f.name) ? new File([f], "shot-" + new Date().toTimeString().slice(0, 8).replace(/:/g, "") + "-" + (++seq) + "." + (f.type.split("/")[1] || "png").replace("jpeg", "jpg"), { type: f.type }) : f))); }
   });
   box.append(ta, h("div", { class: "ctools" }, h("button", { class: "iconbtn", type: "button", title: t("attach"), "aria-label": t("attach"), onclick: () => fileIn.click() }, icon("clip")), h("div", { class: "tabs", role: "tablist" }, t1, t2), extra, h("span", { class: "sp" }), ttl, h("button", { class: "btn primary sm", type: "button", onclick: send }, icon("send"), t("send"))), fileIn);
   const comp = { el: h("div", { class: "composer" }, box), queue: tray, stageFiles, drop: h("div", { class: "drop hidden" }, h("span", {}, t("dropHere"))), setMode };
