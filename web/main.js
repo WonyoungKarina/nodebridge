@@ -23,7 +23,7 @@ import ini from "highlight.js/lib/languages/ini";
 import diff from "highlight.js/lib/languages/diff";
 import plaintext from "highlight.js/lib/languages/plaintext";
 import { b64e, randomKey, importKey, keyFromPassphrase, encryptJSON, decryptJSON, encryptChunk, decryptChunk } from "./crypto.js";
-import { t, tn, prefs, setPrefs, initPrefs, applyAppearance, setServerDefaultLang, getLangPref } from "./i18n.js";
+import { t, tn, prefs, setPrefs, initPrefs, applyAppearance, msgOnRight, setServerDefaultLang, getLangPref } from "./i18n.js";
 import { h, icon, logo, toast, copy, saveBlob, dialog, confirmDlg, promptDlg, field, toggle, select, chip, avatar, fmtBytes, fmtTime, fmtDay, fmtDT, sleep } from "./ui.js";
 import { S, api, saveKeys } from "./state.js";
 import { renderSettings } from "./settings.js";
@@ -313,9 +313,10 @@ async function appendMsg(feed, m, bulk = false) {
     p.t === "text" ? h("button", { class: "iconbtn", title: t("copy"), "aria-label": t("copy"), onclick: () => copy(p.text) }, icon("copy")) : null,
     p.t === "code" ? h("button", { class: "iconbtn", title: t("copyCode"), "aria-label": t("copyCode"), onclick: () => copy(p.code, t("codeCopied")) }, icon("copy")) : null,
     mine || S.user.role === "admin" ? h("button", { class: "iconbtn", title: t("delete"), "aria-label": t("delete"), onclick: async () => { try { if (p.t === "file") await api("files/delete", { id: p.fid }).catch(() => {}); await api("rooms/delete-message", { roomId: S.room.id, id: m.id }); } catch (e) { toast(e.message, "bad"); } } }, icon("trash")) : null);
-  const el = h("div", { class: "msg" + (cont ? " cont" : "") + (mine ? " mine" : ""), "data-id": m.id },
-    cont ? h("span", { class: "av-gap" }) : avatar(m.fromName),
-    h("div", { class: "mb" }, cont ? null : h("div", { class: "mh" }, h("b", {}, m.fromName + (mine ? " " + t("you") : "")), m.g ? h("span", { class: "chip warn gbadge" }, t("guestBadge")) : null, h("time", {}, fmtTime(m.ts)), m.exp ? h("span", { class: "burn" }, icon("clock"), t("disappears") + " " + fmtDT(m.exp)) : null), body), acts);
+  const el = h("div", { class: "msg" + (cont ? " cont" : "") + (mine ? " mine" : " oth") + (msgOnRight(mine) ? " sr" : ""), "data-id": m.id, "data-mine": mine ? "1" : "0" },
+    mine ? null : cont ? h("span", { class: "av-gap" }) : avatar(m.fromName),
+    h("div", { class: "mb" }, cont ? null : h("div", { class: "mh" }, mine ? null : h("b", {}, m.fromName), !mine && m.g ? h("span", { class: "chip warn gbadge" }, t("guestBadge")) : null, h("time", {}, fmtTime(m.ts)), m.exp ? h("span", { class: "burn" }, icon("clock"), t("disappears") + " " + fmtDT(m.exp)) : null),
+      h("div", { class: "bw" }, h("div", { class: "bc" }, body), acts)));
   el.setAttribute("aria-selected", "false");
   el.prepend(h("span", { class: "selbox", "aria-hidden": "true" }, icon("check")));
   el.addEventListener("click", (e) => { if (!sel.on) return; e.preventDefault(); e.stopPropagation(); toggleSel(m.id, el); }, true);

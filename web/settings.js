@@ -1,6 +1,6 @@
 // Dedicated settings page: #/settings/<section>
 import qrcode from "qrcode-generator";
-import { t, tn, prefs, getLangPref, setPrefs } from "./i18n.js";
+import { t, tn, prefs, getLangPref, setPrefs, msgOnRight } from "./i18n.js";
 import { h, icon, logo, toast, copy, saveBlob, dialog, confirmDlg, promptDlg, field, toggle, segmented, select, numInput, chip, avatar, fmtBytes, fmtDT, fmtAgo, table } from "./ui.js";
 import { S, api, saveKeys, deviceOf } from "./state.js";
 import { linkSection } from "./links.js";
@@ -54,7 +54,8 @@ const SEC = {
     const pf = prefs();
     const swatch = (k, hue) => h("button", { class: "swatch", type: "button", role: "radio", "aria-checked": String(pf.accent === k), "aria-label": t("accent_" + k), title: t("accent_" + k), style: `--sw:${hue}`, onclick: () => pref({ accent: k }, true) }, h("i"));
     const preview = h("div", { class: "preview", "aria-label": t("preview") },
-      h("div", { class: "msg" }, avatar(S.user.username), h("div", { class: "mb" }, h("div", { class: "mh" }, h("b", {}, S.user.name || S.user.username), h("time", {}, "10:24")), h("div", { class: "txt" }, t("previewMsg")))),
+      h("div", { class: "msg oth" + (msgOnRight(false) ? " sr" : ""), "data-mine": "0" }, avatar("Ada"), h("div", { class: "mb" }, h("div", { class: "mh" }, h("b", {}, "Ada"), h("time", {}, "10:24")), h("div", { class: "bw" }, h("div", { class: "bc" }, h("div", { class: "txt" }, t("previewMsg")))))),
+      h("div", { class: "msg mine" + (msgOnRight(true) ? " sr" : ""), "data-mine": "1" }, h("div", { class: "mb" }, h("div", { class: "mh" }, h("time", {}, "10:25")), h("div", { class: "bw" }, h("div", { class: "bc" }, h("div", { class: "txt" }, t("previewMsg2")))))),
       h("div", { class: "codeblock" }, h("div", { class: "ch" }, h("span", {}, "bash · 1"), h("span", { class: "btn sm ghost" }, icon("copy"), t("copy"))), h("pre", {}, h("code", { class: "hljs" }, h("span", { class: "hljs-built_in" }, "nodebridge"), " send ", h("span", { class: "hljs-string" }, '"' + t("previewCode") + '"')))));
     el.append(
       group(t("pLanguage"), t("pLanguageDesc"), setRow(t("language"), t("languageHint"), segmented([["default", t("langDefault")], ["zh", "中文"], ["en", "English"], ["auto", t("langAuto")]], getLangPref(), (v) => pref({ lang: v }, true), t("language")))),
@@ -62,6 +63,7 @@ const SEC = {
         setRow(t("theme"), null, segmented([["system", t("themeSystem"), "monitor"], ["light", t("themeLight"), "sun"], ["dark", t("themeDark"), "moon"]], pf.theme, (v) => pref({ theme: v }, true), t("theme"))),
         setRow(t("accent"), t("accentHint"), h("div", { class: "swatches", role: "radiogroup", "aria-label": t("accent") }, swatch("signal", "oklch(0.68 0.17 45)"), swatch("teal", "oklch(0.68 0.11 190)"), swatch("blue", "oklch(0.66 0.14 250)"), swatch("green", "oklch(0.7 0.15 150)"), swatch("rose", "oklch(0.66 0.18 8)")))),
       group(t("pLayout"), null,
+        setRow(t("mySide"), t("mySideHint"), segmented([["left", t("sideLeft")], ["right", t("sideRight")]], pf.mySide, (v) => pref({ mySide: v }), t("mySide"))),
         setRow(t("density"), t("densityHint"), segmented([["comfortable", t("densityComfortable")], ["compact", t("densityCompact")]], pf.density, (v) => pref({ density: v }), t("density"))),
         setRow(t("fontSize"), null, segmented([["s", t("fsSmall")], ["m", t("fsMedium")], ["l", t("fsLarge")]], pf.fontSize, (v) => pref({ fontSize: v }), t("fontSize"))),
         setRow(t("timeFormat"), null, segmented([["24", "24 " + t("hourShort")], ["12", "12 " + t("hourShort")]], pf.timeFormat, (v) => pref({ timeFormat: v }), t("timeFormat"))),

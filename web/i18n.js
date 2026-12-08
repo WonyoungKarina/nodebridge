@@ -35,8 +35,8 @@ const ZH = {
   pProfile: "个人资料", pProfileDesc: "其他成员看到的名称。", displayNameHint: "最多 60 个字符。", profileSaved: "资料已更新", username_: "", usernameHint: "用户名用于登录，不能修改。", tfaOn: "两步验证已开启", tfaOff: "两步验证未开启",
   pLanguage: "语言", pLanguageDesc: "默认语言为中文，随时可以切换到 English。", languageHint: "“自动检测”根据浏览器语言选择。",
   pTheme: "主题与配色", theme: "主题", themeSystem: "跟随系统", themeLight: "浅色", themeDark: "深色", accent: "强调色", accentHint: "用于主要按钮和当前选中项。", accent_signal: "信号橙", accent_teal: "青绿", accent_blue: "靛蓝", accent_green: "草绿", accent_rose: "玫红",
-  pLayout: "界面", density: "密度", densityHint: "紧凑模式在列表中显示更多内容。", densityComfortable: "舒适", densityCompact: "紧凑", fontSize: "字号", fsSmall: "小", fsMedium: "标准", fsLarge: "大", timeFormat: "时间格式", hourShort: "小时制", reduceMotion: "减少动画", reduceMotionHint: "关闭过渡动画。系统已开启“减少动态效果”时自动生效。",
-  previewMsg: "这是一条示例消息，用来预览当前外观。", previewCode: "你好，NodeBridge",
+  pLayout: "界面", mySide: "我的消息位置", mySideHint: "自己发送的消息显示在哪一侧，其他人的消息在另一侧。", sideLeft: "左", sideRight: "右", density: "密度", densityHint: "紧凑模式在列表中显示更多内容。", densityComfortable: "舒适", densityCompact: "紧凑", fontSize: "字号", fsSmall: "小", fsMedium: "标准", fsLarge: "大", timeFormat: "时间格式", hourShort: "小时制", reduceMotion: "减少动画", reduceMotionHint: "关闭过渡动画。系统已开启“减少动态效果”时自动生效。",
+  previewMsg: "这是一条示例消息，用来预览当前外观。", previewMsg2: "这是你自己发送的消息。", previewCode: "你好，NodeBridge",
   pPassword: "修改密码", pPasswordDesc: "修改后，其他设备上的登录会被退出。", currentPw: "当前密码", newPw: "新密码", repeatPw: "重复新密码", changePw: "修改密码", pwMismatch: "两次输入的新密码不一致", pwChanged: "密码已修改，其他会话已退出",
   pTfa: "两步验证（TOTP）", pTfaDesc: "登录时除密码外，还需要验证器 App 生成的 6 位验证码。", tfaOnText: "你的账号已受两步验证保护。", tfaOffText: "建议开启。可使用 Google Authenticator、1Password、Authy 等应用。", tfaSetup: "设置两步验证", tfaScan: "用验证器 App 扫描二维码，或手动输入密钥，然后输入生成的验证码。", tfaEnable: "开启", tfaEnabled: "两步验证已开启", tfaDisable: "关闭两步验证", tfaDisablePrompt: "输入密码以关闭两步验证", tfaDisabled: "两步验证已关闭",
   pSessions: "登录会话", pSessionsDesc: "查看所有已登录的设备，可随时让某个会话下线。", thisDevice: "当前设备", lastActive: "最近活动", signedIn: "登录于", revoke: "下线", revokeOthers: "退出其他所有会话", revokeOthersConfirm: "除当前设备外，其他设备都将退出登录。", sessionRevoked: "会话已下线", noOtherSessions: "没有其他登录会话。",
@@ -97,8 +97,8 @@ const EN = {
   pProfile: "Profile", pProfileDesc: "The name other members see.", displayNameHint: "Up to 60 characters.", usernameHint: "Your username is used to sign in and can't be changed.", tfaOn: "2FA is on", tfaOff: "2FA is off", profileSaved: "Profile updated",
   pLanguage: "Language", pLanguageDesc: "Chinese is the default. Switch to English any time.", languageHint: "“Detect automatically” follows your browser language.",
   pTheme: "Theme & color", theme: "Theme", themeSystem: "System", themeLight: "Light", themeDark: "Dark", accent: "Accent color", accentHint: "Used for primary buttons and the current selection.", accent_signal: "Signal orange", accent_teal: "Teal", accent_blue: "Blue", accent_green: "Green", accent_rose: "Rose",
-  pLayout: "Interface", density: "Density", densityHint: "Compact shows more in lists.", densityComfortable: "Comfortable", densityCompact: "Compact", fontSize: "Text size", fsSmall: "Small", fsMedium: "Default", fsLarge: "Large", timeFormat: "Time format", hourShort: "h", reduceMotion: "Reduce motion", reduceMotionHint: "Turn off transitions. Applies automatically when your system asks for reduced motion.",
-  previewMsg: "This is a sample message so you can preview the current look.", previewCode: "hello, NodeBridge",
+  pLayout: "Interface", mySide: "My messages", mySideHint: "Which side your own messages sit on. Everyone else is on the other side.", sideLeft: "Left", sideRight: "Right", density: "Density", densityHint: "Compact shows more in lists.", densityComfortable: "Comfortable", densityCompact: "Compact", fontSize: "Text size", fsSmall: "Small", fsMedium: "Default", fsLarge: "Large", timeFormat: "Time format", hourShort: "h", reduceMotion: "Reduce motion", reduceMotionHint: "Turn off transitions. Applies automatically when your system asks for reduced motion.",
+  previewMsg: "This is a sample message so you can preview the current look.", previewMsg2: "And this is one you sent.", previewCode: "hello, NodeBridge",
   pPassword: "Change password", pPasswordDesc: "Other devices will be signed out after the change.", currentPw: "Current password", newPw: "New password", repeatPw: "Repeat new password", changePw: "Change password", pwMismatch: "The new passwords don't match", pwChanged: "Password changed. Other sessions were signed out.",
   pTfa: "Two-factor authentication (TOTP)", pTfaDesc: "Sign-in also needs a 6-digit code from an authenticator app.", tfaOnText: "Your account is protected by two-factor authentication.", tfaOffText: "Recommended. Works with Google Authenticator, 1Password, Authy and others.", tfaSetup: "Set up 2FA", tfaScan: "Scan the QR code with your authenticator app, or enter the key by hand, then type the code it shows.", tfaEnable: "Turn on", tfaEnabled: "2FA enabled", tfaDisable: "Turn off 2FA", tfaDisablePrompt: "Enter your password to turn off 2FA", tfaDisabled: "2FA turned off",
   pSessions: "Active sessions", pSessionsDesc: "Every device signed in to your account. Sign any of them out.", thisDevice: "This device", lastActive: "last active", signedIn: "signed in", revoke: "Sign out", revokeOthers: "Sign out all other sessions", revokeOthersConfirm: "Every device except this one will be signed out.", sessionRevoked: "Session signed out", noOtherSessions: "No other active sessions.",
@@ -137,11 +137,12 @@ Object.assign(ZH, {kickedOut:"你的会话已被下线，请重新登录"}); Obj
 const DICT = { zh: ZH, en: EN };
 
 // ---------- preferences cache (mirrors the server-side prefs) ----------
-const DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, sidebarCollapsed: false, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
+const DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", mySide: "left", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, sidebarCollapsed: false, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
 let P = { ...DEFAULTS };
 let serverLang = "zh";
 let resolved = "zh";
 export const prefs = () => P;
+export const msgOnRight = (mine) => mine === (P.mySide === "right");
 export const getLangPref = () => P.lang;
 export const locale = () => (resolved === "zh" ? "zh-CN" : "en");
 export const setServerDefaultLang = (l) => { serverLang = l === "en" ? "en" : "zh"; resolveLang(); };
@@ -155,6 +156,7 @@ export function applyAppearance() {
   const el = document.documentElement;
   el.dataset.theme = P.theme === "system" ? (mq.matches ? "dark" : "light") : P.theme;
   el.dataset.accent = P.accent; el.dataset.density = P.density; el.dataset.fs = P.fontSize;
+  document.querySelectorAll(".msg[data-mine]").forEach((m) => m.classList.toggle("sr", msgOnRight(m.dataset.mine === "1")));
   el.dataset.motion = P.reduceMotion ? "reduce" : "";
   const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = el.dataset.theme === "dark" ? "#15191d" : "#f4f6f7";
 }
