@@ -229,8 +229,8 @@ async function openRoom(main, menuBtn) {
   sel.ids = new Set(); sel.on = false;
   head.insertBefore(h("button", { class: "iconbtn", title: t("selectMode"), "aria-label": t("selectMode"), onclick: () => sel.enter() }, icon("checks")), head.querySelector(".iconbtn:last-child"));
   main.append(head, selbar, feed);
-  const renderMeta = () => meta.replaceChildren(chip(t("e2eOn"), "ok"), S.user.guest ? chip(t("guestNote"), "warn") : null, chip(room.history ? t("historyOn") : t("noHistory")),
-    prefs().showPresence ? chip(S.online.length ? tn("online", S.online.length) + ": " + S.online.map((o) => o.name).join(", ") : tn("online", 0)) : null);
+  const renderMeta = () => meta.replaceChildren(...[chip(t("e2eOn"), "ok"), S.user.guest ? chip(t("guestNote"), "warn") : null, chip(room.history ? t("historyOn") : t("noHistory")),
+    prefs().showPresence ? chip(S.online.length ? tn("online", S.online.length) + ": " + S.online.map((o) => o.name).join(", ") : tn("online", 0)) : null].filter(Boolean));
   renderMeta(); S.renderMeta = renderMeta;
 
   if (!S.keys[room.id]) {
