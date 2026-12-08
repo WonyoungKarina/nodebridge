@@ -156,7 +156,7 @@ export function applyAppearance() {
   const el = document.documentElement;
   el.dataset.theme = P.theme === "system" ? (mq.matches ? "dark" : "light") : P.theme;
   el.dataset.accent = P.accent; el.dataset.density = P.density; el.dataset.fs = P.fontSize;
-  document.querySelectorAll(".msg[data-mine]").forEach((m) => m.classList.toggle("rt", msgOnRight(m.dataset.mine === "1")));
+  document.querySelectorAll(".msg[data-mine]").forEach((m) => m.classList.toggle("onr", msgOnRight(m.dataset.mine === "1")));
   el.dataset.motion = P.reduceMotion ? "reduce" : "";
   const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = el.dataset.theme === "dark" ? "#15191d" : "#f4f6f7";
 }
