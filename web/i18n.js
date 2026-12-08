@@ -137,7 +137,7 @@ Object.assign(ZH, {kickedOut:"你的会话已被下线，请重新登录"}); Obj
 const DICT = { zh: ZH, en: EN };
 
 // ---------- preferences cache (mirrors the server-side prefs) ----------
-const DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", mySide: "left", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, sidebarCollapsed: false, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
+const DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", mySide: "right", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, sidebarCollapsed: false, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
 let P = { ...DEFAULTS };
 let serverLang = "zh";
 let resolved = "zh";
