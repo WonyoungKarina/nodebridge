@@ -6,7 +6,10 @@ await build({ entryPoints: ["web/style.css"], bundle: true, minify: true, outfil
 cpSync("node_modules/@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2", "public/fonts/sans.woff2");
 cpSync("node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2", "public/fonts/mono-400.woff2");
 cpSync("node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2", "public/fonts/mono-500.woff2");
-cpSync("web/index.html", "public/index.html");
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+const ver = (f) => createHash("sha1").update(readFileSync(f)).digest("hex").slice(0, 8);
+writeFileSync("public/index.html", readFileSync("web/index.html", "utf8").replace(/app\.js\?v=\w+/, "app.js?v=" + ver("public/app.js")).replace(/app\.css\?v=\w+/, "app.css?v=" + ver("public/app.css")));
 cpSync("web/theme.js", "public/theme.js");
 cpSync("web/favicon.svg", "public/favicon.svg");
 cpSync("cli/nodebridge.mjs", "public/nodebridge.mjs");
