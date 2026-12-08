@@ -1,0 +1,28 @@
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Deploy to Rivet Cloud
+        env:
+          RIVET_ENDPOINT: nodebridgeyr8w-api.onrivet.dev
+          RIVET_NAMESPACE: default
+          RIVET_TOKEN: ${{ secrets.RIVET_TOKEN }}
+          FILEBASE_KEY: ${{ secrets.FILEBASE_KEY }}
+          FILEBASE_SECRET: ${{ secrets.FILEBASE_SECRET }}
+          FILEBASE_BUCKET: ${{ secrets.FILEBASE_BUCKET }}
+        run: |
+          APP_SECRET=$(printf '%s' "nb-session:$RIVET_TOKEN" | sha256sum | cut -d' ' -f1)
+          npx -y @rivetkit/cli@latest deploy --yes \
+            --env "FILEBASE_KEY=$FILEBASE_KEY" \
+            --env "FILEBASE_SECRET=$FILEBASE_SECRET" \
+            --env "FILEBASE_BUCKET=$FILEBASE_BUCKET" \
+            --env "APP_SECRET=$APP_SECRET"
