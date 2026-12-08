@@ -21,11 +21,10 @@ const dir = client.directory.getOrCreate(["main"], P);
 const roomH = (id) => client.room.getOrCreate([id], P);
 
 // ---------- sessions ----------
-const SESSION_HOURS = 12;
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const sign = (s) => createHmac("sha256", SECRET).update("session:" + s).digest("base64url");
-function makeToken(u) {
-  const body = b64({ uid: u.id, ver: u.ver, exp: Date.now() + SESSION_HOURS * 3600e3 });
+function makeToken(u, hours) {
+  const body = b64({ uid: u.id, sid: u.sid, exp: Date.now() + hours * 3600e3 });
   return body + "." + sign(body);
 }
 function readToken(t) {
@@ -41,17 +40,22 @@ const sessCache = new Map();
 async function getUser(req) {
   const p = readToken(cookies(req).nb_session);
   if (!p) return null;
-  const hit = sessCache.get(p.uid);
-  if (hit && hit.ver === p.ver && Date.now() - hit.at < 15000) return hit.u;
-  const u = await dir.session({ uid: p.uid, ver: p.ver });
-  if (!u) { sessCache.delete(p.uid); return null; }
-  sessCache.set(p.uid, { ver: p.ver, at: Date.now(), u });
+  if (!p.sid) return null;
+  const ck = p.uid + ":" + p.sid;
+  const hit = sessCache.get(ck);
+  if (hit && Date.now() - hit.at < 10000) return hit.u;
+  const u = await dir.session({ uid: p.uid, sid: p.sid });
+  if (!u) { sessCache.delete(ck); return null; }
+  sessCache.set(ck, { at: Date.now(), u });
   return u;
 }
+const dropCache = (uid) => { for (const k of sessCache.keys()) if (!uid || k.startsWith(uid + ":")) sessCache.delete(k); };
+const uaOf = (req) => String(req.headers["user-agent"] || "").slice(0, 300);
 const ipOf = (req) => (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?").split(",")[0].trim();
 const secureReq = (req) => (req.headers["x-forwarded-proto"] || "").includes("https");
 function setSession(req, res, u) {
-  res.setHeader("Set-Cookie", `nb_session=${makeToken(u)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_HOURS * 3600}${secureReq(req) ? "; Secure" : ""}`);
+  const hours = u.hours || 12;
+  res.setHeader("Set-Cookie", `nb_session=${makeToken(u, hours)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.round(hours * 3600)}${secureReq(req) ? "; Secure" : ""}`);
 }
 const clearSession = (res) => res.setHeader("Set-Cookie", "nb_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
 
@@ -74,7 +78,7 @@ const errOut = (e) => ({ code: e.code || e.metadata?.code || "error", message: e
 
 // ---------- API ----------
 const need = (u) => { if (!u) throw E("unauthorized", "Please sign in", 401); return u; };
-const ctxOf = (u, req) => ({ uid: u.id, username: u.username, role: u.role, ip: ipOf(req) });
+const ctxOf = (u, req) => ({ uid: u.id, username: u.username, role: u.role, sid: u.sid, ip: ipOf(req) });
 const delKeys = (f) => Array.from({ length: f.chunks }, (_, i) => `f/${f.id}/${i}`);
 async function purge(files) {
   if (!s3Config()) return;
@@ -87,31 +91,40 @@ const members = async (roomId, uid) => {
 };
 
 const api = {
-  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "1.0.0" }),
+  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.0.0" }),
   setup: async (b, u, req, res) => {
     const want = Buffer.from(process.env.SETUP_TOKEN || ""), got = Buffer.from(String(b.setupToken || ""));
     if (!want.length || want.length !== got.length || !timingSafeEqual(want, got)) throw Object.assign(new Error("Invalid setup token"), { code: "forbidden", status: 403 });
-    const out = await dir.setup({ username: b.username, password: b.password, name: b.name, ip: ipOf(req) });
-    setSession(req, res, { id: out.id, ver: 1 });
+    const out = await dir.setup({ username: b.username, password: b.password, name: b.name, ip: ipOf(req), ua: uaOf(req) });
+    setSession(req, res, { id: out.id, sid: out.sid, hours: out.hours });
     return { user: out };
   },
   login: async (b, u, req, res) => {
-    const r = await dir.login({ username: b.username, password: b.password, code: b.code, ip: ipOf(req) });
+    const r = await dir.login({ username: b.username, password: b.password, code: b.code, ip: ipOf(req), ua: uaOf(req) });
     if (r.needTotp) return r;
-    setSession(req, res, { id: r.user.id, ver: r.ver });
+    setSession(req, res, { id: r.user.id, sid: r.sid, hours: r.hours });
     return { user: r.user };
   },
-  logout: async (b, u, req, res) => { clearSession(res); return { ok: true }; },
+  logout: async (b, u, req, res) => {
+    const p = readToken(cookies(req).nb_session);
+    if (p?.sid) { try { await dir.sessionRevoke({ ctx: { uid: p.uid, sid: p.sid, username: "?", ip: ipOf(req) }, id: p.sid }); } catch {} dropCache(p.uid); }
+    clearSession(res); return { ok: true };
+  },
   register: async (b, u, req, res) => {
-    const out = await dir.register({ invite: b.invite, username: b.username, password: b.password, name: b.name, ip: ipOf(req) });
-    setSession(req, res, { id: out.id, ver: 1 });
+    const out = await dir.register({ invite: b.invite, username: b.username, password: b.password, name: b.name, ip: ipOf(req), ua: uaOf(req) });
+    setSession(req, res, { id: out.id, sid: out.sid, hours: out.hours });
     return { user: out };
   },
-  me: async (b, u) => ({ user: u ? { id: u.id, username: u.username, name: u.name, role: u.role, totp: u.totp } : null }),
-  password: async (b, u, req, res) => { const r = await dir.changePassword({ ctx: ctxOf(need(u), req), old: b.old, password: b.password }); setSession(req, res, { id: u.id, ver: r.ver }); sessCache.delete(u.id); return { ok: true }; },
+  me: async (b, u) => ({ user: u ? { id: u.id, username: u.username, name: u.name, role: u.role, totp: u.totp, prefs: u.prefs } : null }),
+  password: async (b, u, req) => { await dir.changePassword({ ctx: ctxOf(need(u), req), old: b.old, password: b.password }); dropCache(u.id); return { ok: true }; },
+  profile: async (b, u, req) => { const r = await dir.profileUpdate({ ctx: ctxOf(need(u), req), name: b.name }); dropCache(u.id); return { user: { id: r.id, username: r.username, name: r.name, role: r.role, totp: r.totp, prefs: r.prefs } }; },
+  "prefs/set": async (b, u, req) => { const prefs = await dir.prefsSet({ ctx: ctxOf(need(u), req), prefs: b.prefs }); dropCache(u.id); return { prefs }; },
+  sessions: async (b, u, req) => ({ sessions: await dir.sessionsList({ ctx: ctxOf(need(u), req) }) }),
+  "sessions/revoke": async (b, u, req) => { const r = await dir.sessionRevoke({ ctx: ctxOf(need(u), req), id: String(b.id) }); dropCache(u.id); return r; },
+  export: async (b, u, req) => dir.exportMe({ ctx: ctxOf(need(u), req) }),
   "totp/begin": async (b, u, req) => dir.totpBegin({ ctx: ctxOf(need(u), req) }),
-  "totp/enable": async (b, u, req) => { const r = await dir.totpEnable({ ctx: ctxOf(need(u), req), code: b.code }); sessCache.delete(u.id); return r; },
-  "totp/disable": async (b, u, req) => { const r = await dir.totpDisable({ ctx: ctxOf(need(u), req), password: b.password }); sessCache.delete(u.id); return r; },
+  "totp/enable": async (b, u, req) => { const r = await dir.totpEnable({ ctx: ctxOf(need(u), req), code: b.code }); dropCache(u.id); return r; },
+  "totp/disable": async (b, u, req) => { const r = await dir.totpDisable({ ctx: ctxOf(need(u), req), password: b.password }); dropCache(u.id); return r; },
 
   rooms: async (b, u, req) => { const c = ctxOf(need(u), req); await dir.ensureSelf({ ctx: c }); return { rooms: await dir.roomsFor({ ctx: c }) }; },
   "rooms/create": async (b, u, req) => {
@@ -145,7 +158,7 @@ const api = {
 
   "files/init": async (b, u, req) => {
     if (!s3Config()) throw E("no_storage", "File storage is not configured");
-    const f = await dir.fileInit({ ctx: ctxOf(need(u), req), roomId: b.roomId, size: b.size, chunks: b.chunks });
+    const f = await dir.fileInit({ ctx: ctxOf(need(u), req), roomId: b.roomId, size: b.size, chunks: b.chunks, days: b.days });
     const urls = Array.from({ length: f.chunks }, (_, i) => presign("PUT", `f/${f.id}/${i}`, 3600));
     return { id: f.id, urls };
   },
@@ -162,8 +175,8 @@ const api = {
   "admin/overview": async (b, u, req) => ({ ...(await dir.adminOverview({ ctx: ctxOf(need(u), req) })), storage: !!s3Config(), settings: await dir.getSettings() }),
   "admin/users": async (b, u, req) => ({ users: await dir.adminUsers({ ctx: ctxOf(need(u), req) }) }),
   "admin/user/create": async (b, u, req) => ({ user: await dir.adminCreateUser({ ctx: ctxOf(need(u), req), ...pick(b, "username", "password", "name", "role") }) }),
-  "admin/user/update": async (b, u, req) => { const r = await dir.adminUpdateUser({ ctx: ctxOf(need(u), req), ...pick(b, "id", "disabled", "role", "password", "resetTotp", "unlock") }); sessCache.delete(b.id); return { user: r }; },
-  "admin/user/delete": async (b, u, req) => { const r = await dir.adminDeleteUser({ ctx: ctxOf(need(u), req), id: b.id }); await purge(r.files); sessCache.delete(b.id); return { ok: true }; },
+  "admin/user/update": async (b, u, req) => { const r = await dir.adminUpdateUser({ ctx: ctxOf(need(u), req), ...pick(b, "id", "disabled", "role", "password", "resetTotp", "unlock", "revokeSessions") }); dropCache(b.id); return { user: r }; },
+  "admin/user/delete": async (b, u, req) => { const r = await dir.adminDeleteUser({ ctx: ctxOf(need(u), req), id: b.id }); await purge(r.files); dropCache(b.id); return { ok: true }; },
   "admin/invites": async (b, u, req) => ({ invites: await dir.adminInvites({ ctx: ctxOf(need(u), req) }) }),
   "admin/invite/create": async (b, u, req) => ({ invite: await dir.adminCreateInvite({ ctx: ctxOf(need(u), req), ...pick(b, "role", "max", "days") }) }),
   "admin/invite/revoke": async (b, u, req) => dir.adminRevokeInvite({ ctx: ctxOf(need(u), req), code: b.code }),
@@ -228,9 +241,12 @@ async function serveStatic(req, res, url) {
     full = join(PUBLIC, "index.html"); st = await stat(full).catch(() => null);
     if (!st) { res.writeHead(404); return res.end("Not built"); }
   }
-  const data = await readFile(full);
   const ext = extname(full);
-  res.writeHead(200, { ...SEC, "content-type": MIME[ext] || "application/octet-stream", "cache-control": ext === ".html" ? "no-cache" : "public, max-age=3600" });
+  const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  const cc = ext === ".woff2" ? "public, max-age=31536000, immutable" : "no-cache";
+  if (req.headers["if-none-match"] === etag) { res.writeHead(304, { ...SEC, etag, "cache-control": cc }); return res.end(); }
+  const data = await readFile(full);
+  res.writeHead(200, { ...SEC, etag, "content-type": MIME[ext] || "application/octet-stream", "cache-control": cc });
   res.end(data);
 }
 

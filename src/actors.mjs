@@ -18,7 +18,36 @@ const DEFAULTS = {
   retentionDays: 7,
   maxMessages: 500,
   historyDefault: true,
+  instanceName: "NodeBridge",
+  defaultLang: "zh",
+  sessionHours: 12,
 };
+
+// Per-user preferences (validated whitelist).
+const PREF_SPEC = {
+  lang: ["default", "zh", "en", "auto"], theme: ["system", "light", "dark"], accent: ["signal", "teal", "blue", "green", "rose"],
+  density: ["comfortable", "compact"], fontSize: ["s", "m", "l"], timeFormat: ["12", "24"],
+};
+const PREF_BOOL = ["reduceMotion", "historyDefault", "enterToSend", "sound", "notify", "notifyPreview", "autoPreviewImages", "askSavePath", "showPresence"];
+const PREF_NUM = { defaultTtl: [0, 604800], fileRetentionDays: [0, 3650], autoPreviewMaxMB: [1, 100], uploadConcurrency: [1, 6], chunkMB: [4, 32] };
+export const PREF_DEFAULTS = { lang: "default", theme: "system", accent: "signal", density: "comfortable", fontSize: "m", timeFormat: "24", reduceMotion: false, historyDefault: true, enterToSend: true, sound: false, notify: false, notifyPreview: false, autoPreviewImages: true, askSavePath: true, showPresence: true, defaultTtl: 0, fileRetentionDays: 0, autoPreviewMaxMB: 25, uploadConcurrency: 3, chunkMB: 8 };
+function cleanPrefs(inp, base) {
+  const o = { ...base };
+  for (const [k, vals] of Object.entries(PREF_SPEC)) if (vals.includes(inp?.[k])) o[k] = inp[k];
+  for (const k of PREF_BOOL) if (typeof inp?.[k] === "boolean") o[k] = inp[k];
+  for (const [k, [lo, hi]] of Object.entries(PREF_NUM)) if (Number.isFinite(inp?.[k])) o[k] = Math.max(lo, Math.min(hi, Math.round(inp[k])));
+  return o;
+}
+const prefsOf = (u) => ({ ...PREF_DEFAULTS, ...(u.prefs || {}) });
+const SESSION_MAX = 20;
+function newSession(c, u, a) {
+  const s = settings(c), id = rid(16), t = now();
+  const sess = (u.sessions ||= {});
+  sess[id] = { id, created: t, last: t, ip: a.ip || "", ua: String(a.ua || "").slice(0, 300), exp: t + Math.max(1, s.sessionHours) * 3600e3 };
+  const all = Object.values(sess).sort((x, y) => y.last - x.last);
+  for (const x of all.slice(SESSION_MAX)) delete sess[x.id];
+  return { sid: id, hours: s.sessionHours };
+}
 
 async function hashPw(pw, salt = randomBytes(16).toString("hex")) {
   const h = await scrypt(pw, salt, 64, { N: 16384, r: 8, p: 1 });
@@ -54,6 +83,7 @@ function totp(secret, t = now()) {
 const totpOk = (secret, code) => [-1, 0, 1].some((d) => totp(secret, now() + d * 30000) === String(code).trim());
 
 const pub = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, disabled: !!u.disabled, createdAt: u.createdAt, lastLogin: u.lastLogin || 0, totp: !!u.totp });
+const pubP = (u) => ({ ...pub(u), prefs: prefsOf(u) });
 const validUser = (s) => /^[a-zA-Z0-9._-]{3,32}$/.test(s || "");
 const validPw = (s) => typeof s === "string" && s.length >= 10 && s.length <= 200;
 
@@ -92,7 +122,7 @@ export const directory = actor({
   state: { users: {}, invites: {}, rooms: {}, files: {}, audit: [], attempts: {}, settings: {}, created: 0 },
   onBeforeConnect: (_c, params) => guard(_c, params),
   actions: {
-    status: (c) => ({ setup: Object.keys(c.state.users).length > 0, registrationOpen: settings(c).registrationOpen }),
+    status: (c) => ({ setup: Object.keys(c.state.users).length > 0, registrationOpen: settings(c).registrationOpen, instanceName: settings(c).instanceName, defaultLang: settings(c).defaultLang, limits: { maxFileMB: settings(c).maxFileMB, userQuotaMB: settings(c).userQuotaMB, retentionDays: settings(c).retentionDays } }),
     getSettings: (c) => settings(c),
 
     setup: async (c, a) => {
@@ -102,7 +132,7 @@ export const directory = actor({
       c.state.users[id] = { id, username: a.username.toLowerCase(), name: (a.name || a.username).slice(0, 60), role: "admin", ...(await hashPw(a.password)), createdAt: now(), ver: 1 };
       c.state.created = now();
       audit(c, a.username, "setup", "admin created", a.ip);
-      return pub(c.state.users[id]);
+      return { ...pubP(c.state.users[id]), ...newSession(c, c.state.users[id], a) };
     },
 
     login: async (c, a) => {
@@ -128,13 +158,15 @@ export const directory = actor({
       u.lastLogin = now();
       audit(c, u.username, "login", "", a.ip);
       prune(c);
-      return { user: pub(u), ver: u.ver };
+      return { user: pubP(u), ...newSession(c, u, a) };
     },
 
     session: (c, a) => {
       const u = user(c, a.uid);
-      if (!u || u.disabled || u.ver !== a.ver) return null;
-      return { ...pub(u), ver: u.ver };
+      const s = u?.sessions?.[a.sid];
+      if (!u || u.disabled || !s || s.exp < now()) { if (s) delete u.sessions[a.sid]; return null; }
+      if (now() - s.last > 60000) s.last = now();
+      return { ...pubP(u), sid: a.sid };
     },
 
     register: async (c, a) => {
@@ -151,16 +183,45 @@ export const directory = actor({
       if (inv) inv.uses++;
       throttleFail(c, "ip:" + (a.ip || "?"), 8);
       audit(c, uname, "register", inv ? "invite " + a.invite.slice(0, 6) : "open registration", a.ip);
-      return pub(c.state.users[id]);
+      return { ...pubP(c.state.users[id]), ...newSession(c, c.state.users[id], a) };
     },
 
     changePassword: async (c, a) => {
       const u = user(c, a.ctx.uid);
       if (!(await checkPw(String(a.old || ""), u))) { throttleFail(c, "u:" + u.username, 5); fail("bad_credentials", "Current password is wrong"); }
       if (!validPw(a.password)) fail("invalid", "Password must be 10+ chars");
-      Object.assign(u, await hashPw(a.password)); u.ver++;
-      audit(c, u.username, "password_change", "", a.ctx.ip);
-      return { ver: u.ver };
+      Object.assign(u, await hashPw(a.password));
+      for (const k of Object.keys(u.sessions || {})) if (k !== a.ctx.sid) delete u.sessions[k];
+      audit(c, u.username, "password_change", "other sessions signed out", a.ctx.ip);
+      return { ok: true };
+    },
+    profileUpdate: (c, a) => {
+      const u = user(c, a.ctx.uid);
+      const name = String(a.name ?? "").trim().slice(0, 60);
+      if (!name) fail("invalid", "Display name cannot be empty");
+      u.name = name;
+      audit(c, u.username, "profile_update", name, a.ctx.ip);
+      return pubP(u);
+    },
+    prefsSet: (c, a) => { const u = user(c, a.ctx.uid); u.prefs = cleanPrefs(a.prefs, prefsOf(u)); return u.prefs; },
+    sessionsList: (c, a) => {
+      const u = user(c, a.ctx.uid), t = now();
+      for (const [k, v] of Object.entries(u.sessions || {})) if (v.exp < t) delete u.sessions[k];
+      return Object.values(u.sessions || {}).sort((x, y) => y.last - x.last).map((s) => ({ ...s, current: s.id === a.ctx.sid }));
+    },
+    sessionRevoke: (c, a) => {
+      const u = user(c, a.ctx.uid);
+      if (a.id === "others") { for (const k of Object.keys(u.sessions || {})) if (k !== a.ctx.sid) delete u.sessions[k]; }
+      else if (u.sessions?.[a.id]) delete u.sessions[a.id];
+      audit(c, u.username, "session_revoke", a.id === "others" ? "all other sessions" : String(a.id).slice(0, 6), a.ctx.ip);
+      return { ok: true };
+    },
+    exportMe: (c, a) => {
+      const u = user(c, a.ctx.uid);
+      const rooms = Object.values(c.state.rooms).filter((r) => r.members[u.id]).map((r) => ({ id: r.id, name: r.name, kind: r.kind, history: r.history, createdAt: r.createdAt, joinedAt: r.members[u.id], owner: r.createdBy === u.id }));
+      const files = Object.values(c.state.files).filter((f) => f.uid === u.id).map((f) => ({ id: f.id, roomId: f.roomId, size: f.size, chunks: f.chunks, createdAt: f.createdAt, expiresAt: f.expiresAt }));
+      const log = c.state.audit.filter((x) => x.who === u.username).slice(-200);
+      return { profile: { username: u.username, name: u.name, role: u.role, createdAt: u.createdAt, lastLogin: u.lastLogin || 0, totp: !!u.totp }, prefs: prefsOf(u), rooms, files, activity: log };
     },
     totpBegin: (c, a) => {
       const u = user(c, a.ctx.uid);
@@ -228,7 +289,9 @@ export const directory = actor({
       if (mine + size > s.userQuotaMB * 1048576) fail("quota", `Personal storage quota (${s.userQuotaMB} MB) reached`);
       if (files.reduce((x, f) => x + f.size, 0) + size > s.totalQuotaMB * 1048576) fail("quota", "Server storage is full. Ask an admin to free space.");
       const id = rid(16);
-      c.state.files[id] = { id, roomId: a.roomId, uid: a.ctx.uid, by: a.ctx.username, size, chunks, createdAt: now(), expiresAt: s.retentionDays ? now() + s.retentionDays * 86400e3 : 0, ready: false };
+      const want = Math.max(0, Math.min(Number(a.days) || 0, 3650));
+      const days = s.retentionDays ? Math.min(want || s.retentionDays, s.retentionDays) : want;
+      c.state.files[id] = { id, roomId: a.roomId, uid: a.ctx.uid, by: a.ctx.username, size, chunks, createdAt: now(), expiresAt: days ? now() + days * 86400e3 : 0, ready: false };
       return c.state.files[id];
     },
     fileComplete: (c, a) => { const f = c.state.files[a.id]; if (!f || f.uid !== a.ctx.uid) fail("forbidden", "Not allowed"); f.ready = true; audit(c, a.ctx.username, "file_upload", `${f.size} bytes in ${f.chunks} chunks`, a.ctx.ip); return f; },
@@ -272,7 +335,7 @@ export const directory = actor({
       needAdmin(a.ctx);
       const use = {};
       for (const f of Object.values(c.state.files)) use[f.uid] = (use[f.uid] || 0) + f.size;
-      return Object.values(c.state.users).map((u) => ({ ...pub(u), bytes: use[u.id] || 0 })).sort((x, y) => x.createdAt - y.createdAt);
+      return Object.values(c.state.users).map((u) => ({ ...pub(u), bytes: use[u.id] || 0, sessions: Object.keys(u.sessions || {}).length })).sort((x, y) => x.createdAt - y.createdAt);
     },
     adminCreateUser: async (c, a) => {
       needAdmin(a.ctx);
@@ -289,9 +352,10 @@ export const directory = actor({
       const u = user(c, a.id); if (!u) fail("no_user", "User not found");
       const admins = Object.values(c.state.users).filter((x) => x.role === "admin" && !x.disabled);
       const last = admins.length === 1 && admins[0].id === u.id;
-      if (typeof a.disabled === "boolean") { if (last && a.disabled) fail("last_admin", "Cannot disable the last admin"); u.disabled = a.disabled; u.ver++; }
-      if (a.role) { if (last && a.role !== "admin") fail("last_admin", "Cannot demote the last admin"); u.role = a.role === "admin" ? "admin" : "member"; u.ver++; }
-      if (a.password) { if (!validPw(a.password)) fail("invalid", "Password must be 10+ chars"); Object.assign(u, await hashPw(a.password)); u.ver++; }
+      if (typeof a.disabled === "boolean") { if (last && a.disabled) fail("last_admin", "Cannot disable the last admin"); u.disabled = a.disabled; if (a.disabled) u.sessions = {}; }
+      if (a.role) { if (last && a.role !== "admin") fail("last_admin", "Cannot demote the last admin"); u.role = a.role === "admin" ? "admin" : "member"; }
+      if (a.password) { if (!validPw(a.password)) fail("invalid", "Password must be 10+ chars"); Object.assign(u, await hashPw(a.password)); u.sessions = {}; }
+      if (a.revokeSessions) u.sessions = {};
       if (a.resetTotp) delete u.totp;
       if (a.unlock) { delete c.state.attempts["u:" + u.username]; }
       audit(c, a.ctx.username, "user_update", `${u.username} ${Object.keys(a).filter((k) => !["ctx", "id"].includes(k)).join(",")}`, a.ctx.ip);
@@ -340,9 +404,12 @@ export const directory = actor({
     adminSetSettings: (c, a) => {
       needAdmin(a.ctx);
       const n = { ...c.state.settings };
-      for (const [k, t] of [["registrationOpen", "boolean"], ["historyDefault", "boolean"], ["maxFileMB", "number"], ["userQuotaMB", "number"], ["totalQuotaMB", "number"], ["retentionDays", "number"], ["maxMessages", "number"]]) {
+      for (const [k, t] of [["registrationOpen", "boolean"], ["historyDefault", "boolean"], ["maxFileMB", "number"], ["userQuotaMB", "number"], ["totalQuotaMB", "number"], ["retentionDays", "number"], ["maxMessages", "number"], ["sessionHours", "number"]]) {
         if (typeof a.s?.[k] === t) n[k] = t === "number" ? Math.max(0, Math.min(a.s[k], 1e6)) : a.s[k];
       }
+      if (typeof a.s?.instanceName === "string") n.instanceName = a.s.instanceName.trim().slice(0, 40) || "NodeBridge";
+      if (["zh", "en"].includes(a.s?.defaultLang)) n.defaultLang = a.s.defaultLang;
+      n.sessionHours = Math.max(1, Math.min(n.sessionHours ?? 12, 720));
       c.state.settings = n;
       audit(c, a.ctx.username, "settings", JSON.stringify(a.s || {}), a.ctx.ip);
       return settings(c);

@@ -1,8 +1,11 @@
 import { build } from "esbuild";
 import { cpSync, mkdirSync } from "node:fs";
-mkdirSync("public", { recursive: true });
+mkdirSync("public/fonts", { recursive: true });
 await build({ entryPoints: ["web/main.js"], bundle: true, minify: true, format: "esm", outfile: "public/app.js", target: "es2020", logLevel: "info" });
-await build({ entryPoints: ["web/style.css"], bundle: true, minify: true, outfile: "public/app.css", logLevel: "info" });
+await build({ entryPoints: ["web/style.css"], bundle: true, minify: true, outfile: "public/app.css", logLevel: "info", external: ["/fonts/*"] });
+cpSync("node_modules/@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2", "public/fonts/sans.woff2");
+cpSync("node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2", "public/fonts/mono-400.woff2");
+cpSync("node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2", "public/fonts/mono-500.woff2");
 cpSync("web/index.html", "public/index.html");
 cpSync("web/theme.js", "public/theme.js");
 cpSync("web/favicon.svg", "public/favicon.svg");
