@@ -54,8 +54,8 @@ const SEC = {
     const pf = prefs();
     const swatch = (k, hue) => h("button", { class: "swatch", type: "button", role: "radio", "aria-checked": String(pf.accent === k), "aria-label": t("accent_" + k), title: t("accent_" + k), style: `--sw:${hue}`, onclick: () => pref({ accent: k }, true) }, h("i"));
     const preview = h("div", { class: "preview", "aria-label": t("preview") },
-      h("div", { class: "msg oth" + (msgOnRight(false) ? " sr" : ""), "data-mine": "0" }, avatar("Ada"), h("div", { class: "mb" }, h("div", { class: "mh" }, h("b", {}, "Ada"), h("time", {}, "10:24")), h("div", { class: "bw" }, h("div", { class: "bc" }, h("div", { class: "txt" }, t("previewMsg")))))),
-      h("div", { class: "msg mine" + (msgOnRight(true) ? " sr" : ""), "data-mine": "1" }, h("div", { class: "mb" }, h("div", { class: "mh" }, h("time", {}, "10:25")), h("div", { class: "bw" }, h("div", { class: "bc" }, h("div", { class: "txt" }, t("previewMsg2")))))),
+      h("div", { class: "msg oth" + (msgOnRight(false) ? " rt" : ""), "data-mine": "0" }, avatar("Ada"), h("div", { class: "mb" }, h("div", { class: "mh" }, h("b", {}, "Ada"), h("time", {}, "10:24")), h("div", { class: "bw" }, h("div", { class: "bc" }, h("div", { class: "txt" }, t("previewMsg")))))),
+      h("div", { class: "msg mine" + (msgOnRight(true) ? " rt" : ""), "data-mine": "1" }, h("div", { class: "mb" }, h("div", { class: "mh" }, h("time", {}, "10:25")), h("div", { class: "bw" }, h("div", { class: "bc" }, h("div", { class: "txt" }, t("previewMsg2")))))),
       h("div", { class: "codeblock" }, h("div", { class: "ch" }, h("span", {}, "bash · 1"), h("span", { class: "btn sm ghost" }, icon("copy"), t("copy"))), h("pre", {}, h("code", { class: "hljs" }, h("span", { class: "hljs-built_in" }, "nodebridge"), " send ", h("span", { class: "hljs-string" }, '"' + t("previewCode") + '"')))));
     el.append(
       group(t("pLanguage"), t("pLanguageDesc"), setRow(t("language"), t("languageHint"), segmented([["default", t("langDefault")], ["zh", "中文"], ["en", "English"], ["auto", t("langAuto")]], getLangPref(), (v) => pref({ lang: v }, true), t("language")))),
