@@ -77,8 +77,9 @@ const E = (code, message, status = 400) => Object.assign(new Error(message || co
 const errOut = (e) => ({ code: e.code || e.metadata?.code || "error", message: e.message || "Error", status: e.status || (["forbidden"].includes(e.code) ? 403 : ["locked"].includes(e.code) ? 429 : 400) });
 
 // ---------- API ----------
+const GUEST_API = new Set(["me", "logout", "rooms", "rooms/members", "rooms/messages", "rooms/post", "rooms/delete-message", "files/init", "files/complete", "files/get", "files/delete", "ping", "prefs/set", "share/peek", "share/redeem", "status"]);
 const need = (u) => { if (!u) throw E("unauthorized", "Please sign in", 401); return u; };
-const ctxOf = (u, req) => ({ uid: u.id, username: u.username, role: u.role, sid: u.sid, via: u.via, ip: ipOf(req) });
+const ctxOf = (u, req) => ({ uid: u.id, username: u.username, role: u.role, sid: u.sid, via: u.via, guest: !!u.guest, ip: ipOf(req) });
 const delKeys = (f) => Array.from({ length: f.chunks }, (_, i) => `f/${f.id}/${i}`);
 async function purge(files) {
   if (!s3Config()) return;
@@ -91,7 +92,7 @@ const members = async (roomId, uid) => {
 };
 
 const api = {
-  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.2.0" }),
+  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.3.0" }),
   setup: async (b, u, req, res) => {
     const want = Buffer.from(process.env.SETUP_TOKEN || ""), got = Buffer.from(String(b.setupToken || ""));
     if (!want.length || want.length !== got.length || !timingSafeEqual(want, got)) throw Object.assign(new Error("Invalid setup token"), { code: "forbidden", status: 403 });
@@ -115,7 +116,7 @@ const api = {
     setSession(req, res, { id: out.id, sid: out.sid, hours: out.hours });
     return { user: out };
   },
-  me: async (b, u) => ({ user: u ? { id: u.id, username: u.username, name: u.name, role: u.role, totp: u.totp, prefs: u.prefs, via: u.via, linkAllowed: u.linkAllowed, linkOptOut: u.linkOptOut, linkTotpBypass: u.linkTotpBypass } : null }),
+  me: async (b, u) => ({ user: u ? { id: u.id, username: u.username, name: u.name, role: u.role, totp: u.totp, prefs: u.prefs, via: u.via, guest: u.guest, linkAllowed: u.linkAllowed, linkOptOut: u.linkOptOut, linkTotpBypass: u.linkTotpBypass } : null }),
   password: async (b, u, req) => { await dir.changePassword({ ctx: ctxOf(need(u), req), old: b.old, password: b.password }); dropCache(u.id); return { ok: true }; },
   profile: async (b, u, req) => { const r = await dir.profileUpdate({ ctx: ctxOf(need(u), req), name: b.name }); dropCache(u.id); return { user: { id: r.id, username: r.username, name: r.name, role: r.role, totp: r.totp, prefs: r.prefs } }; },
   "prefs/set": async (b, u, req) => { const prefs = await dir.prefsSet({ ctx: ctxOf(need(u), req), prefs: b.prefs }); dropCache(u.id); return { prefs }; },
@@ -136,7 +137,7 @@ const api = {
   "totp/enable": async (b, u, req) => { const r = await dir.totpEnable({ ctx: ctxOf(need(u), req), code: b.code }); dropCache(u.id); return r; },
   "totp/disable": async (b, u, req) => { const r = await dir.totpDisable({ ctx: ctxOf(need(u), req), password: b.password }); dropCache(u.id); return r; },
 
-  rooms: async (b, u, req) => { const c = ctxOf(need(u), req); await dir.ensureSelf({ ctx: c }); return { rooms: await dir.roomsFor({ ctx: c }) }; },
+  rooms: async (b, u, req) => { const c = ctxOf(need(u), req); if (!u.guest) await dir.ensureSelf({ ctx: c }); return { rooms: await dir.roomsFor({ ctx: c }) }; },
   "rooms/create": async (b, u, req) => {
     const r = await dir.createRoom({ ctx: ctxOf(need(u), req), name: b.name, history: b.history });
     await roomH(r.id).configure({ history: r.history, max: (await dir.getSettings()).maxMessages });
@@ -149,7 +150,19 @@ const api = {
     if (typeof b.history === "boolean") await roomH(r.id).configure({ history: b.history });
     return { room: r };
   },
-  "rooms/members": async (b, u) => { await members(b.roomId, need(u).id); return { members: await dir.memberNames({ roomId: b.roomId }) }; },
+  "rooms/members": async (b, u, req) => { await members(b.roomId, need(u).id); return { members: await dir.roomPeople({ ctx: ctxOf(u, req), roomId: b.roomId }) }; },
+  "rooms/kick": async (b, u, req) => { const r = await dir.roomKick({ ctx: ctxOf(need(u), req), roomId: String(b.roomId), uid: String(b.uid), ban: !!b.ban }); dropCache(b.uid); dropStreams(b.uid); return r; },
+  "share/create": async (b, u, req) => dir.shareCreate({ ctx: ctxOf(need(u), req), ...pick(b, "roomId", "ttl", "max", "perm", "guest", "sessionHours") }),
+  "share/list": async (b, u, req) => ({ links: await dir.shareList({ ctx: ctxOf(need(u), req), roomId: String(b.roomId) }) }),
+  "share/revoke": async (b, u, req) => { const r = await dir.shareRevoke({ ctx: ctxOf(need(u), req), id: String(b.id), kickGuests: !!b.kickGuests }); for (const g of r.kicked) { dropCache(g); dropStreams(g); } return r; },
+  "share/peek": async (b, u, req) => dir.sharePeek({ token: b.token, ip: ipOf(req) }),
+  "share/redeem": async (b, u, req, res) => {
+    const r = await dir.shareRedeem({ token: b.token, nickname: b.nickname, ip: ipOf(req), ua: uaOf(req), ctx: u ? ctxOf(u, req) : undefined });
+    if (r.joined) return r;
+    setSession(req, res, { id: r.user.id, sid: r.sid, hours: r.hours });
+    return { roomId: r.roomId, user: { id: r.user.id, username: r.user.username, name: r.user.name, role: r.user.role, guest: r.user.guest, prefs: r.user.prefs, via: "room-link" } };
+  },
+  "admin/shares": async (b, u, req) => ({ shares: await dir.adminShares({ ctx: ctxOf(need(u), req) }) }),
   "rooms/messages": async (b, u) => {
     await members(b.roomId, need(u).id);
     return { messages: await roomH(b.roomId).list({ after: b.after || 0, limit: 300 }) };
@@ -157,7 +170,8 @@ const api = {
   "rooms/post": async (b, u) => {
     need(u); await members(b.roomId, u.id);
     if (typeof b.ct !== "string" || typeof b.iv !== "string" || b.ct.length > 300_000) throw E("invalid", "Bad message");
-    return { message: await roomH(b.roomId).post({ from: u.id, fromName: u.username, iv: b.iv, ct: b.ct, ttl: b.ttl || 0 }) };
+    if (u.guest && u.guest.perm === "ro") throw E("forbidden", "This link is read-only", 403);
+    return { message: await roomH(b.roomId).post({ from: u.id, fromName: u.guest ? u.name : u.username, guest: !!u.guest, iv: b.iv, ct: b.ct, ttl: b.ttl || 0 }) };
   },
   "rooms/delete-message": async (b, u) => { await members(b.roomId, need(u).id); return roomH(b.roomId).remove({ id: b.id, uid: u.id, admin: u.role === "admin" }); },
   "rooms/clear": async (b, u, req) => {
@@ -179,7 +193,7 @@ const api = {
   },
   "files/delete": async (b, u, req) => { const f = await dir.fileDelete({ ctx: ctxOf(need(u), req), id: b.id }); if (f) await purge([f]); return { ok: true }; },
 
-  ping: async (b, u) => { need(u); await members(b.roomId, u.id); return { online: await roomH(b.roomId).ping({ uid: u.id, name: u.username }) }; },
+  ping: async (b, u) => { need(u); await members(b.roomId, u.id); return { online: await roomH(b.roomId).ping({ uid: u.id, name: u.guest ? u.name : u.username }) }; },
 
   // admin
   "admin/overview": async (b, u, req) => ({ ...(await dir.adminOverview({ ctx: ctxOf(need(u), req) })), storage: !!s3Config(), settings: await dir.getSettings() }),
@@ -228,7 +242,7 @@ function dropStreams(uid, sid) {
   for (const l of [...live]) {
     if (l.uid !== uid) continue;
     if (sid && sid.startsWith("others:") ? l.sid === sid.slice(7) : sid && l.sid !== sid) continue;
-    try { l.res.end(); } catch {}
+    try { l.res.write("event: kicked\ndata: {}\n\n"); l.res.end(); } catch {}
     live.delete(l);
   }
 }
@@ -242,7 +256,7 @@ async function handleStream(req, res, url) {
   await subscribe(roomId, res);
   const me = { res, uid: u.id, sid: u.sid }; live.add(me);
   const h = roomH(roomId);
-  const ping = () => h.ping({ uid: u.id, name: u.username }).catch(() => {});
+  const ping = () => h.ping({ uid: u.id, name: u.guest ? u.name : u.username }).catch(() => {});
   ping();
   const t1 = setInterval(async () => { if (!(await getUser(req))) { dropStreams(u.id, u.sid); return; } res.write(": hb\n\n"); }, 20000);
   const t2 = setInterval(ping, 20000);
@@ -287,6 +301,7 @@ const server = createServer(async (req, res) => {
       if (!fn) return send(res, 404, { code: "not_found", message: "Unknown endpoint" });
       const body = await readBody(req);
       const user = ["status", "login", "register", "setup", "logout", "link/redeem"].includes(name) ? null : await getUser(req);
+      if (user?.guest && !GUEST_API.has(name)) throw E("forbidden", "Not available for guests", 403);
       const out = await fn(body, user, req, res);
       return send(res, 200, out ?? {}, res.getHeader("Set-Cookie") ? { "set-cookie": res.getHeader("Set-Cookie") } : {});
     }

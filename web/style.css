@@ -371,3 +371,19 @@ button:disabled{opacity:.45;cursor:default}
 .usersess{margin-bottom:18px}.usersess .gline{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .sub3{font-size:.95em;margin:14px 0 6px}
 .chip.warn{background:color-mix(in oklab,#f59e0b 18%,transparent)}
+
+/* room share links */
+.dlg.wide{width:min(560px,calc(100vw - 24px))}
+.shareform .gopts{border-left:2px solid var(--line);padding-left:12px;margin:4px 0 8px}
+.shareform .btnrow{margin:12px 0}
+.shlist,.people{display:flex;flex-direction:column;gap:8px}
+.shrow,.prow{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r);flex-wrap:wrap}
+.shrow .grow,.prow .grow{min-width:0;flex:1 1 180px}
+.shtop,.pname{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.small{font-size:.85em;overflow-wrap:anywhere}.muted{color:var(--mute)}
+.prow.isguest{background:color-mix(in oklab,#f59e0b 7%,transparent)}
+.roview{margin:0 18px 14px;padding:12px 14px;border:1px dashed var(--line);border-radius:var(--r);color:var(--mute);text-align:center}
+.gbadge{margin-left:6px;vertical-align:middle;font-size:.7em}
+.sharecard .btn.ghost{margin-top:10px}
+.sharecard form .btn.primary{margin-top:14px}
+@media (max-width:820px){.dlg.wide{width:calc(100vw - 16px)}.shrow .btn,.prow .btn{margin-left:auto}}

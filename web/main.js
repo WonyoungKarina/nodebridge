@@ -29,6 +29,7 @@ import { S, api, saveKeys } from "./state.js";
 import { renderSettings } from "./settings.js";
 import { renderAdmin } from "./admin.js";
 import { renderLink, takeLinkFromHash } from "./links.js";
+import { shareDialog, peopleList, renderShare, takeShareFromHash, resumeShare } from "./share.js";
 
 const LANGS = { javascript, typescript, python, bash, powershell, json, yaml, xml, css, sql, go, rust, java, c, cpp, csharp, php, ruby, markdown, dockerfile, ini, diff, plaintext };
 for (const [k, v] of Object.entries(LANGS)) hljs.registerLanguage(k, v);
@@ -49,7 +50,7 @@ export function cycleTheme() {
   savePrefs({ theme: cur === "dark" ? "light" : "dark" });
   route();
 }
-export async function signOut() { try { await api("logout"); } catch {} S.user = null; location.hash = "#/login"; route(); }
+export async function signOut() { const g = S.user?.guest; try { await api("logout"); } catch {} if (g) { delete S.keys[g.roomId]; saveKeys(); } S.user = null; location.hash = "#/login"; route(); }
 
 // ---------- routing ----------
 window.addEventListener("hashchange", route);
@@ -75,16 +76,19 @@ async function route() {
   const seq = ++routeSeq; S.seq = seq;
   const rawHash = location.hash.replace(/^#\/?/, "");
   if (rawHash.startsWith("link/")) takeLinkFromHash(rawHash.slice(5));
+  if (rawHash.startsWith("s/")) takeShareFromHash(rawHash.slice(2));
   const { parts, q } = parseHash();
   closeStream();
   document.title = S.status?.instanceName || "NodeBridge";
   if (!S.status.setup) return renderAuth("setup");
   if (parts[0] === "link") return renderLink(() => route());
+  if (parts[0] === "s") return renderShare(() => route());
   if (parts[0] === "register") return renderAuth("register", q.get("code") || "");
   if (!S.user) {
     if (parts[0] === "r" && parts[1]) sessionStorage.setItem("nb.pending", location.hash);
     return renderAuth("login");
   }
+  if (S.user.guest && (parts[0] === "admin" || parts[0] === "settings" || parts[0] === "register")) { location.hash = "#/"; return; }
   if (parts[0] === "admin") { if (S.user.role !== "admin") { location.hash = "#/"; return; } return renderAdmin(parts[1] || "overview"); }
   if (parts[0] === "settings") return renderSettings(parts[1] || (isMobile() ? "" : "profile"));
   await renderApp(parts[0] === "r" ? parts[1] : null, q.get("k"), seq);
@@ -117,7 +121,7 @@ function renderAuth(mode, code = "") {
       if (r.needTotp) { totpRow.classList.remove("hidden"); f.code.focus(); busy = false; return; }
       S.user = r.user; S.status = await api("status"); if (S.user?.prefs) setPrefs(S.user.prefs, true);
       const pend = sessionStorage.getItem("nb.pending"); sessionStorage.removeItem("nb.pending");
-      const target = pend || "#/";
+      const target = resumeShare() ? "#/s" : (pend || "#/");
       if (location.hash === target) route(); else location.hash = target;
     } catch (er) { err.textContent = er.message; }
     busy = false;
@@ -153,7 +157,7 @@ async function renderApp(roomId, keyFromLink, seq) {
   if (roomId && keyFromLink) {
     try { await api("rooms/join", { roomId }); S.keys[roomId] = keyFromLink; saveKeys(); await loadRooms(); history.replaceState(null, "", "#/r/" + roomId); toast(t("joinedRoom"), "ok"); } catch (e) { toast(e.message, "bad"); }
   }
-  if (!roomId) { const first = S.rooms.find((r) => r.kind === "self") || S.rooms[0]; if (first && !isMobile()) { history.replaceState(null, "", "#/r/" + first.id); roomId = first.id; } }
+  if (!roomId) { const first = S.rooms.find((r) => r.kind === "self") || S.rooms[0]; if (first && (!isMobile() || S.user.guest)) { history.replaceState(null, "", "#/r/" + first.id); roomId = first.id; } }
   if (seq !== S.seq) return;
   S.room = S.rooms.find((r) => r.id === roomId) || null;
   const shell = h("div", { class: "shell" + (!S.room && isMobile() ? " open" : "") + (prefs().sidebarCollapsed ? " collapsed" : "") });
@@ -163,12 +167,12 @@ async function renderApp(roomId, keyFromLink, seq) {
     h("div", { class: "side-top" }, h("div", { class: "brand" }, logo(), h("span", { class: "bn" }, name)),
       h("button", { class: "iconbtn side-toggle", "aria-label": t("collapseSide"), title: t("collapseSide"), "aria-expanded": String(!prefs().sidebarCollapsed), onclick: (e) => { const c = !shell.classList.contains("collapsed"); shell.classList.toggle("collapsed", c); e.currentTarget.setAttribute("aria-expanded", String(!c)); e.currentTarget.title = e.currentTarget.ariaLabel = t(c ? "expandSide" : "collapseSide"); savePrefs({ sidebarCollapsed: c }); } }, icon("sidebar")),
       h("button", { class: "iconbtn theme-btn", "aria-label": t("toggleTheme"), title: t("toggleTheme"), onclick: cycleTheme }, icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon"))),
-    h("div", { class: "side-actions" }, h("button", { class: "btn primary", title: t("newRoom"), "aria-label": t("newRoom"), onclick: newRoomDialog }, icon("plus"), h("span", { class: "lbl" }, t("newRoom"))), h("button", { class: "btn", title: t("join"), "aria-label": t("join"), onclick: joinDialog }, icon("link"), h("span", { class: "lbl" }, t("join")))),
+    h("div", { class: "side-actions" + (S.user.guest ? " hidden" : "") }, h("button", { class: "btn primary", title: t("newRoom"), "aria-label": t("newRoom"), onclick: newRoomDialog }, icon("plus"), h("span", { class: "lbl" }, t("newRoom"))), h("button", { class: "btn", title: t("join"), "aria-label": t("join"), onclick: joinDialog }, icon("link"), h("span", { class: "lbl" }, t("join")))),
     h("h2", { class: "sect" }, t("rooms")),
     h("nav", { class: "rooms" }, ...S.rooms.map((r) => h("a", { class: "room" + (S.room?.id === r.id ? " active" : ""), href: "#/r/" + r.id, title: roomLabel(r), "aria-current": S.room?.id === r.id ? "page" : null, onclick: () => shell.classList.remove("open") }, roomAv(r), h("span", { class: "rt" }, h("span", { class: "t" }, roomLabel(r)), h("span", { class: "s" }, r.kind === "self" ? t("yourDevices") : tn("members", r.members) + (r.history ? "" : " · " + t("noHistory"))))))),
     h("div", { class: "side-user" }, avatar(S.user.username, "md"),
-      h("div", { class: "nm" }, h("b", {}, S.user.name || S.user.username), h("span", {}, "@" + S.user.username + (S.user.role === "admin" ? " · " + t("admin") : ""))),
-      h("a", { class: "iconbtn", href: "#/settings", title: t("settings"), "aria-label": t("settings") }, icon("sliders")),
+      h("div", { class: "nm" }, h("b", {}, S.user.name || S.user.username), h("span", {}, S.user.guest ? t("guestTag") : "@" + S.user.username + (S.user.role === "admin" ? " · " + t("admin") : ""))),
+      S.user.guest ? null : h("a", { class: "iconbtn", href: "#/settings", title: t("settings"), "aria-label": t("settings") }, icon("sliders")),
       S.user.role === "admin" ? h("a", { class: "iconbtn", href: "#/admin", title: t("adminConsole"), "aria-label": t("adminConsole") }, icon("shield")) : null,
       h("button", { class: "iconbtn", title: t("signOut"), "aria-label": t("signOut"), onclick: signOut }, icon("logout"))));
   const main = h("main", { class: "main" });
@@ -202,8 +206,8 @@ async function openRoom(main, menuBtn) {
   const meta = h("div", { class: "meta" });
   const head = h("div", { class: "head" }, menuBtn,
     h("div", { class: "grow" }, h("h2", {}, roomLabel(room)), meta),
-    h("button", { class: "btn sm", onclick: () => inviteDialog(room) }, icon("link"), room.kind === "self" ? t("devices") : t("invite")),
-    h("button", { class: "iconbtn", title: t("roomSettings"), "aria-label": t("roomSettings"), onclick: () => roomSettings(room) }, icon("sliders")));
+    room.kind === "self" ? h("button", { class: "btn sm", onclick: () => inviteDialog(room) }, icon("link"), t("devices")) : room.canShare ? h("button", { class: "btn sm primary", id: "share-btn", onclick: () => shareDialog(room, { invite: inviteDialog }) }, icon("link"), t("share")) : S.user.guest ? null : h("button", { class: "btn sm", onclick: () => inviteDialog(room) }, icon("link"), t("invite")),
+    S.user.guest ? null : h("button", { class: "iconbtn", title: t("roomSettings"), "aria-label": t("roomSettings"), onclick: () => roomSettings(room) }, icon("sliders")));
   const selCount = h("b", { class: "selcount" });
   const bAll = h("button", { class: "btn sm", title: t("selectAll"), "aria-label": t("selectAll"), onclick: () => { feed.querySelectorAll(".msg").forEach((el) => { sel.ids.add(el.dataset.id); el.classList.add("selected"); el.setAttribute("aria-selected", "true"); }); sel.update(); } }, icon("check"), h("span", { class: "lbl" }, t("selectAll")));
   const bNone = h("button", { class: "btn sm", title: t("selectNone"), "aria-label": t("selectNone"), onclick: () => clearSel() }, icon("x"), h("span", { class: "lbl" }, t("selectNone")));
@@ -225,7 +229,7 @@ async function openRoom(main, menuBtn) {
   sel.ids = new Set(); sel.on = false;
   head.insertBefore(h("button", { class: "iconbtn", title: t("selectMode"), "aria-label": t("selectMode"), onclick: () => sel.enter() }, icon("checks")), head.querySelector(".iconbtn:last-child"));
   main.append(head, selbar, feed);
-  const renderMeta = () => meta.replaceChildren(chip(t("e2eOn"), "ok"), chip(room.history ? t("historyOn") : t("noHistory")),
+  const renderMeta = () => meta.replaceChildren(chip(t("e2eOn"), "ok"), S.user.guest ? chip(t("guestNote"), "warn") : null, chip(room.history ? t("historyOn") : t("noHistory")),
     prefs().showPresence ? chip(S.online.length ? tn("online", S.online.length) + ": " + S.online.map((o) => o.name).join(", ") : tn("online", 0)) : null);
   renderMeta(); S.renderMeta = renderMeta;
 
@@ -234,9 +238,11 @@ async function openRoom(main, menuBtn) {
     else { feed.append(h("div", { class: "empty" }, h("div", { class: "empty-in" }, h("h3", {}, t("missingKey")), h("p", {}, t("missingKeyText")), h("button", { class: "btn primary", onclick: () => pasteKeyDialog(room) }, t("enterKey"))))); return; }
   }
   S.cryptoKey = await getRoomKey(room);
-  const composer = buildComposer(room);
+  const gperm = S.user.guest?.perm;
+  if (gperm === "ro") { main.append(h("div", { class: "roview", id: "ro-note" }, t("guestReadOnly"))); }
+  else { const composer = buildComposer(room);
   main.append(composer.queue, composer.el, composer.drop);
-  setupDrop(main, composer);
+  if (gperm !== "nofile") setupDrop(main, composer); }
   await refreshMessages(room, feed);
   if (room.kind === "self" && S.msgs.length && (await Promise.all(S.msgs.map(decryptMsg))).every((p) => p.t === "bad"))
     main.insertBefore(h("div", { class: "keywarn", role: "status" }, icon("lock"), h("span", {}, t("allBadHint")), h("button", { class: "btn sm", onclick: () => { delete S.keys[room.id]; saveKeys(); S.route(); } }, t("reenterPass"))), feed);
@@ -309,7 +315,7 @@ async function appendMsg(feed, m, bulk = false) {
     mine || S.user.role === "admin" ? h("button", { class: "iconbtn", title: t("delete"), "aria-label": t("delete"), onclick: async () => { try { if (p.t === "file") await api("files/delete", { id: p.fid }).catch(() => {}); await api("rooms/delete-message", { roomId: S.room.id, id: m.id }); } catch (e) { toast(e.message, "bad"); } } }, icon("trash")) : null);
   const el = h("div", { class: "msg" + (cont ? " cont" : "") + (mine ? " mine" : ""), "data-id": m.id },
     cont ? h("span", { class: "av-gap" }) : avatar(m.fromName),
-    h("div", { class: "mb" }, cont ? null : h("div", { class: "mh" }, h("b", {}, m.fromName + (mine ? " " + t("you") : "")), h("time", {}, fmtTime(m.ts)), m.exp ? h("span", { class: "burn" }, icon("clock"), t("disappears") + " " + fmtDT(m.exp)) : null), body), acts);
+    h("div", { class: "mb" }, cont ? null : h("div", { class: "mh" }, h("b", {}, m.fromName + (mine ? " " + t("you") : "")), m.g ? h("span", { class: "chip warn gbadge" }, t("guestBadge")) : null, h("time", {}, fmtTime(m.ts)), m.exp ? h("span", { class: "burn" }, icon("clock"), t("disappears") + " " + fmtDT(m.exp)) : null), body), acts);
   el.setAttribute("aria-selected", "false");
   el.prepend(h("span", { class: "selbox", "aria-hidden": "true" }, icon("check")));
   el.addEventListener("click", (e) => { if (!sel.on) return; e.preventDefault(); e.stopPropagation(); toggleSel(m.id, el); }, true);
@@ -455,6 +461,7 @@ function buildComposer(room) {
   const isImg = (f) => /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(f.type);
   function removeItem(it) { const i = staged.indexOf(it); if (i >= 0) staged.splice(i, 1); if (it.url) URL.revokeObjectURL(it.url); it.el.remove(); syncTray(); }
   function stageFiles(files) {
+    if (S.user.guest?.perm === "nofile") { toast(t("guestNoUpload"), "bad"); return; }
     for (const file of files) {
       const it = { file, ctrl: new AbortController(), bar: h("i"), status: h("div", { class: "fs" }, fmtBytes(file.size)) };
       let thumb;
@@ -498,7 +505,7 @@ function buildComposer(room) {
     const files = [...(e.clipboardData?.files || [])];
     if (files.length) { e.preventDefault(); stageFiles(files.map((f) => (/^image\.\w+$/.test(f.name) ? new File([f], "shot-" + new Date().toTimeString().slice(0, 8).replace(/:/g, "") + "-" + (++seq) + "." + (f.type.split("/")[1] || "png").replace("jpeg", "jpg"), { type: f.type }) : f))); }
   });
-  box.append(ta, h("div", { class: "ctools" }, h("button", { class: "iconbtn", type: "button", title: t("attach"), "aria-label": t("attach"), onclick: () => fileIn.click() }, icon("clip")), h("div", { class: "tabs", role: "tablist" }, t1, t2), extra, h("span", { class: "sp" }), ttl, h("button", { class: "btn primary sm", type: "button", onclick: send }, icon("send"), t("send"))), fileIn);
+  box.append(ta, h("div", { class: "ctools" }, S.user.guest?.perm === "nofile" ? null : h("button", { class: "iconbtn", type: "button", title: t("attach"), "aria-label": t("attach"), onclick: () => fileIn.click() }, icon("clip")), h("div", { class: "tabs", role: "tablist" }, t1, t2), extra, h("span", { class: "sp" }), ttl, h("button", { class: "btn primary sm", type: "button", onclick: send }, icon("send"), t("send"))), fileIn);
   const comp = { el: h("div", { class: "composer" }, box), queue: tray, stageFiles, drop: h("div", { class: "drop hidden" }, h("span", {}, t("dropHere"))), setMode };
   setMode("text");
   if (!isMobile()) setTimeout(() => ta.focus(), 50);
@@ -519,6 +526,7 @@ function openStream(room, feed) {
   es.addEventListener("msg", (e) => { const m = JSON.parse(e.data); if (S.msgs.some((x) => x.id === m.id)) return; appendMsg(feed, m); });
   es.addEventListener("del", (e) => { const { id } = JSON.parse(e.data); feed.querySelector(`[data-id="${id}"]`)?.remove(); S.msgs = S.msgs.filter((x) => x.id !== id); });
   es.addEventListener("clear", () => { lastMsg = null; S.msgs = []; refreshMessages(room, feed); });
+  es.addEventListener("kicked", () => kickedNow());
   es.addEventListener("presence", (e) => { S.online = JSON.parse(e.data); S.renderMeta?.(); });
   es.onopen = async () => { try { const { messages } = await api("rooms/messages", { roomId: room.id, after: Math.max(0, ...S.msgs.map((m) => m.seq)) }); for (const m of messages) if (!S.msgs.some((x) => x.id === m.id)) await appendMsg(feed, m); } catch {} };
 }
@@ -551,8 +559,8 @@ function roomSettings(room) {
   const name = h("input", { class: "input", value: room.kind === "self" ? t("myDevices") : room.name, disabled: room.kind === "self" });
   const hist = toggle(room.history, null, t("keepHistory"));
   const mine = room.createdBy === S.user.id || S.user.role === "admin";
-  const membersBox = h("div", { class: "memberlist" });
-  api("rooms/members", { roomId: room.id }).then(({ members }) => membersBox.replaceChildren(...members.map((m) => h("span", { class: "mem" }, avatar(m.name, "sm"), m.name)))).catch(() => {});
+  const membersBox = h("div", { class: "people" });
+  peopleList(room, membersBox);
   const d = dialog(t("roomSettings"), h("div", {}, field(t("name"), name), h("div", { class: "setrow flush" }, h("div", { class: "lbl" }, h("b", {}, t("keepHistory")), h("span", {}, t("keepHistoryHint"))), hist), field(t("members"), membersBox),
     h("div", { class: "btnrow" },
       mine ? h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDlg(t("clearMessages"), t("clearConfirm"), t("clearMessages"))) { await api("rooms/clear", { roomId: room.id }); toast(t("cleared"), "ok"); d.closeIt(); } } }, icon("trash"), t("clearMessages")) : null,
@@ -560,8 +568,9 @@ function roomSettings(room) {
     { label: t("close") }, mine ? { label: t("save"), cls: "primary", fn: async () => { await api("rooms/update", { roomId: room.id, name: room.kind === "self" ? undefined : name.value, history: hist.checked }); S.route(); } } : null].filter(Boolean));
 }
 
+function kickedNow() { if (!S.user) return; const g = S.user.guest; if (g) { delete S.keys[g.roomId]; saveKeys(); } closeStream(); S.user = null; location.hash = "#/login"; route(); toast(t("kickedOut"), "bad"); }
 setInterval(async () => { // notice when an admin kicks this session
   if (!S.user || document.hidden) return;
-  try { const m = await api("me"); if (!m.user && S.user) { S.user = null; location.hash = "#/login"; route(); toast(t("kickedOut"), "bad"); } } catch {}
+  try { const m = await api("me"); if (!m.user && S.user) kickedNow(); } catch {}
 }, 15000);
 boot();

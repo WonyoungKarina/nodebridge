@@ -86,19 +86,24 @@ async function adFiles(b) {
       h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDlg(t("deleteFile"), t("deleteFileAdminConfirm"), t("delete"))) { await api("admin/file/delete", { id: f.id }); again(); } } }, icon("trash"), t("delete"))])) : empty(t("noFiles")));
 }
 
+const permLabelA = (p) => t(p === "ro" ? "permRoShort" : p === "nofile" ? "permNoFile" : "permRw");
 async function adSessions(b) {
   const { users } = await api("admin/sessions");
   const total = users.reduce((a, u) => a + u.sessions.length, 0);
   const kick = (u, s) => h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDlg(t("kick"), t("kickConfirm"), t("kick"))) { try { await api("admin/session/kick", { uid: u.id, sid: s.id }); toast(t("kicked"), "ok"); } catch (e) { toast(e.message, "bad"); } again(); } } }, icon("logout"), t("kick"));
-  const blocks = users.map((u) => h("section", { class: "sgroup usersess" },
-    h("div", { class: "gline" }, h("div", { class: "usercell" }, avatar(u.name), h("div", {}, h("b", {}, u.name), h("div", { class: "muted mono" }, "@" + u.username))), chip(u.role === "admin" ? t("admin") : t("member"), u.role === "admin" ? "accent" : ""), chip(u.disabled ? t("disabled") : t("active"), u.disabled ? "bad" : "ok"),
+  const blocks = users.map((u) => h("section", { class: "sgroup usersess" + (u.guest ? " isguest" : "") },
+    h("div", { class: "gline" }, h("div", { class: "usercell" }, avatar(u.name), h("div", {}, h("b", {}, u.name), h("div", { class: "muted mono" }, u.guest ? t("guestTag") + " · " + u.guestRoom : "@" + u.username))), u.guest ? chip(t("guestBadge"), "warn") : chip(u.role === "admin" ? t("admin") : t("member"), u.role === "admin" ? "accent" : ""), u.guest ? null : chip(u.disabled ? t("disabled") : t("active"), u.disabled ? "bad" : "ok"),
       h("div", { class: "grow" }),
       h("div", { class: "btnrow tight" },
         u.sessions.length || u.links.length ? h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDlg(t("kickAll") + " @" + u.username, t("kickAllConfirm"), t("kickAll"))) { await api("admin/session/kick", { uid: u.id }); toast(t("kicked"), "ok"); again(); } } }, t("kickAll")) : null,
-        h("button", { class: "btn sm", onclick: async () => { try { await api("admin/user/update", { id: u.id, disabled: !u.disabled }); } catch (e) { toast(e.message, "bad"); } again(); } }, u.disabled ? t("enable") : t("disable")))),
-    u.sessions.length ? table([t("device"), t("via"), "IP", t("lastUsed"), t("signedIn"), t("expiresIn"), ""], u.sessions.map((s) => [h("span", {}, deviceOf(s.ua).label), chip(s.via === "link" ? t("viaLink") : t("viaPassword"), s.via === "link" ? "warn" : ""), h("span", { class: "mono" }, s.lastIp || s.ip || "?"), fmtDT(s.last), fmtDT(s.created), fmtDT(s.exp), kick(u, s)])) : h("p", { class: "gdesc" }, t("noSessions")),
+        u.guest ? null : h("button", { class: "btn sm", onclick: async () => { try { await api("admin/user/update", { id: u.id, disabled: !u.disabled }); } catch (e) { toast(e.message, "bad"); } again(); } }, u.disabled ? t("enable") : t("disable")))),
+    u.sessions.length ? table([t("device"), t("via"), "IP", t("lastUsed"), t("signedIn"), t("expiresIn"), ""], u.sessions.map((s) => [h("span", {}, deviceOf(s.ua).label), chip(s.via === "room-link" ? t("viaRoomLink") : s.via === "link" ? t("viaLink") : t("viaPassword"), s.via === "link" || s.via === "room-link" ? "warn" : ""), h("span", { class: "mono" }, s.lastIp || s.ip || "?"), fmtDT(s.last), fmtDT(s.created), fmtDT(s.exp), kick(u, s)])) : h("p", { class: "gdesc" }, t("noSessions")),
     u.links.length ? h("div", {}, h("h3", { class: "sub3" }, t("pendingLinks")), table([t("linkCreated"), t("linkExpires"), "2FA", ""], u.links.map((l) => [fmtDT(l.created), fmtDT(l.exp), l.totp === "skip" ? t("linkTotpSkip") : t("linkTotpReq"), h("button", { class: "btn sm danger", onclick: async () => { await api("admin/link/revoke", { uid: u.id, id: l.id }); toast(t("linkRevoked"), "ok"); again(); } }, t("revokeLink"))]))) : null));
-  b.append(head(t("aSessionsTab"), t("aSessionsSub") + " · " + total, h("button", { class: "btn", onclick: again }, icon("refresh"), t("refresh"))), ...blocks);
+  const { shares } = await api("admin/shares");
+  const linkSec = h("section", { class: "sgroup" }, h("h2", {}, t("aLinksTitle")), h("p", { class: "gdesc" }, t("aLinksSub")),
+    shares.length ? table([t("colRoom"), t("colBy"), t("status"), t("shUses"), t("sharePerm"), t("shExpiresAt"), ""], shares.map((l) => [l.roomName, "@" + l.by, chip(t("shSt_" + l.status), l.status === "active" ? "ok" : "warn"), `${l.uses}/${l.max}`, l.guest ? permLabelA(l.perm) : t("shMembersOnly"), fmtDT(l.exp),
+      l.status === "active" ? h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDlg(t("shRevokeTitle"), t("shRevokeText"), t("shRevoke"))) { await api("share/revoke", { id: l.id, kickGuests: false }); toast(t("shRevoked"), "ok"); again(); } } }, t("shRevoke")) : ""])) : h("p", { class: "gdesc" }, t("aNoLinks")));
+  b.append(head(t("aSessionsTab"), t("aSessionsSub") + " · " + total, h("button", { class: "btn", onclick: again }, icon("refresh"), t("refresh"))), linkSec, ...blocks);
 }
 
 async function adAudit(b) {
