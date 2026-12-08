@@ -2,9 +2,10 @@
 import { t, tn } from "./i18n.js";
 import { h, icon, logo, toast, copy, dialog, confirmDlg, promptDlg, field, select, chip, fmtBytes, fmtDT, table, avatar } from "./ui.js";
 import { S, api } from "./state.js";
+import { deviceOf } from "./state.js";
 import { instanceForm } from "./settings.js";
 
-const TABS = [["overview", "aOverview", "home"], ["users", "aUsers", "users"], ["invites", "aInvites", "mail"], ["rooms", "aRooms", "box"], ["files", "aFiles", "file"], ["audit", "aAudit", "list"], ["settings", "aSettings", "sliders"]];
+const TABS = [["overview", "aOverview", "home"], ["users", "aUsers", "users"], ["invites", "aInvites", "mail"], ["rooms", "aRooms", "box"], ["files", "aFiles", "file"], ["sessions", "aSessionsTab", "monitor"], ["audit", "aAudit", "list"], ["settings", "aSettings", "sliders"]];
 const again = () => S.route();
 
 export async function renderAdmin(tab) {
@@ -15,7 +16,7 @@ export async function renderAdmin(tab) {
     h("ul", {}, ...TABS.map(([k, l, i]) => h("li", {}, h("a", { href: "#/admin/" + k, class: k === tab ? "on" : "", "aria-current": k === tab ? "page" : null }, icon(i), h("span", {}, t(l)))))),
     h("div", { class: "snav-foot" }, h("a", { class: "btn ghost sm", href: "#/settings" }, icon("sliders"), t("settings"))));
   document.getElementById("app").replaceChildren(h("div", { class: "admin" }, nav, h("main", { class: "scontent" }, body)));
-  const fn = { overview: adOverview, users: adUsers, invites: adInvites, rooms: adRooms, files: adFiles, audit: adAudit, settings: adSettings }[tab] || adOverview;
+  const fn = { overview: adOverview, users: adUsers, invites: adInvites, rooms: adRooms, files: adFiles, sessions: adSessions, audit: adAudit, settings: adSettings }[tab] || adOverview;
   try { await fn(body); } catch (e) { body.append(h("p", { class: "err" }, e.message)); }
 }
 const head = (title, sub, ...right) => h("header", { class: "ahead" }, h("div", { class: "grow" }, h("h1", {}, title), sub ? h("p", {}, sub) : null), ...right);
@@ -85,13 +86,28 @@ async function adFiles(b) {
       h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDlg(t("deleteFile"), t("deleteFileAdminConfirm"), t("delete"))) { await api("admin/file/delete", { id: f.id }); again(); } } }, icon("trash"), t("delete"))])) : empty(t("noFiles")));
 }
 
+async function adSessions(b) {
+  const { users } = await api("admin/sessions");
+  const total = users.reduce((a, u) => a + u.sessions.length, 0);
+  const kick = (u, s) => h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDlg(t("kick"), t("kickConfirm"), t("kick"))) { try { await api("admin/session/kick", { uid: u.id, sid: s.id }); toast(t("kicked"), "ok"); } catch (e) { toast(e.message, "bad"); } again(); } } }, icon("logout"), t("kick"));
+  const blocks = users.map((u) => h("section", { class: "sgroup usersess" },
+    h("div", { class: "gline" }, h("div", { class: "usercell" }, avatar(u.name), h("div", {}, h("b", {}, u.name), h("div", { class: "muted mono" }, "@" + u.username))), chip(u.role === "admin" ? t("admin") : t("member"), u.role === "admin" ? "accent" : ""), chip(u.disabled ? t("disabled") : t("active"), u.disabled ? "bad" : "ok"),
+      h("div", { class: "grow" }),
+      h("div", { class: "btnrow tight" },
+        u.sessions.length || u.links.length ? h("button", { class: "btn sm danger", onclick: async () => { if (await confirmDlg(t("kickAll") + " @" + u.username, t("kickAllConfirm"), t("kickAll"))) { await api("admin/session/kick", { uid: u.id }); toast(t("kicked"), "ok"); again(); } } }, t("kickAll")) : null,
+        h("button", { class: "btn sm", onclick: async () => { try { await api("admin/user/update", { id: u.id, disabled: !u.disabled }); } catch (e) { toast(e.message, "bad"); } again(); } }, u.disabled ? t("enable") : t("disable")))),
+    u.sessions.length ? table([t("device"), t("via"), "IP", t("lastUsed"), t("signedIn"), t("expiresIn"), ""], u.sessions.map((s) => [h("span", {}, deviceOf(s.ua).label), chip(s.via === "link" ? t("viaLink") : t("viaPassword"), s.via === "link" ? "warn" : ""), h("span", { class: "mono" }, s.lastIp || s.ip || "?"), fmtDT(s.last), fmtDT(s.created), fmtDT(s.exp), kick(u, s)])) : h("p", { class: "gdesc" }, t("noSessions")),
+    u.links.length ? h("div", {}, h("h3", { class: "sub3" }, t("pendingLinks")), table([t("linkCreated"), t("linkExpires"), "2FA", ""], u.links.map((l) => [fmtDT(l.created), fmtDT(l.exp), l.totp === "skip" ? t("linkTotpSkip") : t("linkTotpReq"), h("button", { class: "btn sm danger", onclick: async () => { await api("admin/link/revoke", { uid: u.id, id: l.id }); toast(t("linkRevoked"), "ok"); again(); } }, t("revokeLink"))]))) : null));
+  b.append(head(t("aSessionsTab"), t("aSessionsSub") + " · " + total, h("button", { class: "btn", onclick: again }, icon("refresh"), t("refresh"))), ...blocks);
+}
+
 async function adAudit(b) {
   const q = h("input", { class: "input", type: "search", placeholder: t("filterPh"), "aria-label": t("filterPh"), value: sessionStorage.getItem("nb.aq") || "" });
   const wrap = h("div", {});
   const load = async () => {
     sessionStorage.setItem("nb.aq", q.value);
     const { audit } = await api("admin/audit", { q: q.value });
-    wrap.replaceChildren(audit.length ? table([t("time"), t("who"), t("action"), t("detail"), "IP"], audit.map((a) => [fmtDT(a.ts), a.who, chip(a.action, /failed/.test(a.action) ? "bad" : /delete|expire|revoke/.test(a.action) ? "warn" : ""), a.detail, h("span", { class: "mono muted" }, a.ip || "")])) : empty(t("noMatches")));
+    wrap.replaceChildren(audit.length ? table([t("time"), t("who"), t("action"), t("detail"), "IP"], audit.map((a) => [fmtDT(a.ts), a.who, chip(a.action, /failed/.test(a.action) ? "bad" : /delete|expire|revoke|kick/.test(a.action) ? "warn" : ""), a.detail, h("span", { class: "mono muted" }, a.ip || "")])) : empty(t("noMatches")));
   };
   q.addEventListener("input", () => { clearTimeout(q._t); q._t = setTimeout(load, 250); });
   b.append(head(t("aAudit"), t("auditSub"), h("button", { class: "btn", onclick: load }, icon("refresh"), t("refresh"))), h("div", { class: "toolbar" }, q), wrap);

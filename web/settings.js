@@ -3,6 +3,7 @@ import qrcode from "qrcode-generator";
 import { t, tn, prefs, getLangPref, setPrefs } from "./i18n.js";
 import { h, icon, logo, toast, copy, saveBlob, dialog, confirmDlg, promptDlg, field, toggle, segmented, select, numInput, chip, avatar, fmtBytes, fmtDT, fmtAgo, table } from "./ui.js";
 import { S, api, saveKeys, deviceOf } from "./state.js";
+import { linkSection } from "./links.js";
 import { savePrefs, signOut, beep } from "./main.js";
 
 const SECTIONS = [
@@ -90,6 +91,7 @@ const SEC = {
         h("form", { class: "pwform", onsubmit: async (e) => { e.preventDefault(); if (np.value !== np2.value) return toast(t("pwMismatch"), "bad"); try { await api("password", { old: old.value, password: np.value }); old.value = np.value = np2.value = ""; flash(); toast(t("pwChanged"), "ok"); } catch (er) { toast(er.message, "bad"); } } },
           field(t("currentPw"), old), field(t("newPw"), np), field(t("repeatPw"), np2), h("div", { class: "btnrow" }, h("button", { class: "btn primary", type: "submit" }, t("changePw"))))),
       group(t("pTfa"), t("pTfaDesc"), tfa));
+    await linkSection(el, flash);
   },
 
   async sessions(el) {
@@ -98,7 +100,7 @@ const SEC = {
       const { sessions } = await api("sessions");
       const others = sessions.filter((s) => !s.current);
       list.replaceChildren(
-        ...sessions.map((s) => { const d = deviceOf(s.ua); return h("div", { class: "sessrow" + (s.current ? " cur" : "") }, h("span", { class: "dev" }, icon(d.kind)), h("div", { class: "grow" }, h("div", { class: "sname" }, d.label, s.current ? chip(t("thisDevice"), "accent") : null), h("div", { class: "ssub" }, (s.ip || "?") + " · " + t("lastActive") + " " + fmtAgo(s.last) + " · " + t("signedIn") + " " + fmtDT(s.created))),
+        ...sessions.map((s) => { const d = deviceOf(s.ua); return h("div", { class: "sessrow" + (s.current ? " cur" : "") }, h("span", { class: "dev" }, icon(d.kind)), h("div", { class: "grow" }, h("div", { class: "sname" }, d.label, h("span", { class: "chip " + (s.via === "link" ? "warn" : "") }, s.via === "link" ? t("viaLink") : t("viaPassword")), s.current ? chip(t("thisDevice"), "accent") : null), h("div", { class: "ssub" }, (s.lastIp || s.ip || "?") + " · " + t("lastActive") + " " + fmtAgo(s.last) + " · " + t("signedIn") + " " + fmtDT(s.created))),
           s.current ? null : h("button", { class: "btn sm danger", onclick: async () => { await api("sessions/revoke", { id: s.id }); toast(t("sessionRevoked"), "ok"); load(); } }, t("revoke"))); }),
         others.length ? h("div", { class: "btnrow" }, h("button", { class: "btn danger", onclick: async () => { if (await confirmDlg(t("revokeOthers"), t("revokeOthersConfirm"), t("revokeOthers"))) { await api("sessions/revoke", { id: "others" }); toast(t("sessionRevoked"), "ok"); load(); } } }, icon("logout"), t("revokeOthers"))) : h("p", { class: "gdesc" }, t("noOtherSessions")));
     };
@@ -193,6 +195,9 @@ export async function instanceForm(el) {
     group(t("pAccess"), null,
       setRow(t("openReg"), t("openRegHint"), toggle(s.registrationOpen, set("registrationOpen"), t("openReg"))),
       setRow(t("sessionHours"), t("sessionHoursHint"), numInput(s.sessionHours, set("sessionHours"), { min: 1, max: 720, suffix: t("hours") })),
+      setRow(t("linkMode"), t("linkModeHint"), segmented([["off", t("modeOff")], ["admins", t("modeAdmins")], ["all", t("modeAll")]], s.linkLogin, set("linkLogin"), t("linkMode"))),
+      setRow(t("linkTotpBypass"), t("linkTotpBypassHint"), toggle(!!s.linkTotpBypass, set("linkTotpBypass"), t("linkTotpBypass"))),
+      setRow(t("linkSessionHoursCap"), t("linkSessionHoursCapHint"), numInput(s.linkSessionHours, set("linkSessionHours"), { min: 1, max: 720, suffix: t("hours") })),
       setRow(t("historyDefaultNew"), t("historyDefaultNewHint"), toggle(s.historyDefault, set("historyDefault"), t("historyDefaultNew")))),
     group(t("pLimits"), t("pLimitsDesc"),
       setRow(t("maxFileSize"), t("maxFileSizeHint"), numInput(s.maxFileMB, set("maxFileMB"), { min: 1, max: 100000, suffix: "MB" })),

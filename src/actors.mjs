@@ -1,6 +1,6 @@
 // NodeBridge actors: a durable "directory" (users, invites, rooms, files, audit) and one "room" actor per room.
 import { actor, setup, UserError } from "rivetkit";
-import { createHmac, randomBytes, scrypt as _scrypt, timingSafeEqual } from "node:crypto";
+import { createHmac, createHash, randomBytes, scrypt as _scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const scrypt = promisify(_scrypt);
@@ -21,6 +21,9 @@ const DEFAULTS = {
   instanceName: "NodeBridge",
   defaultLang: "zh",
   sessionHours: 12,
+  linkLogin: "admins", // off | admins | all: who may create one-time login links
+  linkTotpBypass: false, // may a link skip the 2FA code (only if the creator also opts in)
+  linkSessionHours: 4, // max lifetime of a session created by a link
 };
 
 // Per-user preferences (validated whitelist).
@@ -43,11 +46,37 @@ const SESSION_MAX = 20;
 function newSession(c, u, a) {
   const s = settings(c), id = rid(16), t = now();
   const sess = (u.sessions ||= {});
-  sess[id] = { id, created: t, last: t, ip: a.ip || "", ua: String(a.ua || "").slice(0, 300), exp: t + Math.max(1, s.sessionHours) * 3600e3 };
+  const hours = a.hours || s.sessionHours;
+  sess[id] = { id, created: t, last: t, ip: a.ip || "", lastIp: a.ip || "", ua: String(a.ua || "").slice(0, 300), exp: t + Math.max(0.05, hours) * 3600e3, via: a.via || "password", ...(a.linkId ? { linkId: a.linkId } : {}) };
   const all = Object.values(sess).sort((x, y) => y.last - x.last);
   for (const x of all.slice(SESSION_MAX)) delete sess[x.id];
-  return { sid: id, hours: s.sessionHours };
+  return { sid: id, hours };
 }
+
+// ---- one-time login links ----
+const LINK_TTLS = [10, 60, 1440]; // minutes
+const LINK_SESSION_HOURS = [1, 4, 12];
+const linkHash = (tok) => createHash("sha256").update("nb-link:" + tok).digest("hex");
+function linkAllowedFor(c, u) {
+  const m = settings(c).linkLogin;
+  return !u.disabled && !u.linkOff && (m === "all" || (m === "admins" && u.role === "admin"));
+}
+function linkStatus(l) { return l.revoked ? "revoked" : l.used ? "used" : l.exp < now() ? "expired" : "unused"; }
+function sweepLinks(c) {
+  const t = now();
+  for (const u of Object.values(c.state.users)) {
+    for (const [id, l] of Object.entries(u.links || {})) {
+      if (!l.used && !l.revoked && l.exp < t && !l.expLogged) { l.expLogged = true; audit(c, u.username, "link_expired", id.slice(0, 6)); }
+      if ((l.used || l.revoked || l.exp < t) && Math.max(l.used || 0, l.exp, l.revokedAt || 0) < t - 3 * 86400e3) delete u.links[id];
+    }
+  }
+}
+function revokeLinks(c, u, why, ip) {
+  let n = 0;
+  for (const l of Object.values(u.links || {})) if (!l.used && !l.revoked && l.exp >= now()) { l.revoked = true; l.revokedAt = now(); n++; }
+  if (n) audit(c, u.username, "link_revoked", `${n} pending link(s) (${why})`, ip);
+}
+const linkPub = (l) => ({ id: l.id, created: l.created, exp: l.exp, status: linkStatus(l), totp: l.skipTotp ? "skip" : "required", sessionHours: l.sessionHours, used: l.used || 0, usedIp: l.usedIp || "" });
 
 async function hashPw(pw, salt = randomBytes(16).toString("hex")) {
   const h = await scrypt(pw, salt, 64, { N: 16384, r: 8, p: 1 });
@@ -119,6 +148,7 @@ function prune(c) {
 const guard = (_c, params) => { if (!params || params.k !== INTERNAL) throw new UserError("forbidden", { code: "forbidden" }); };
 
 export const directory = actor({
+  // eslint-disable-next-line
   state: { users: {}, invites: {}, rooms: {}, files: {}, audit: [], attempts: {}, settings: {}, created: 0 },
   onBeforeConnect: (_c, params) => guard(_c, params),
   actions: {
@@ -158,15 +188,108 @@ export const directory = actor({
       u.lastLogin = now();
       audit(c, u.username, "login", "", a.ip);
       prune(c);
-      return { user: pubP(u), ...newSession(c, u, a) };
+      return { user: pubP(u), ...newSession(c, u, { ...a, via: "password" }) };
     },
 
     session: (c, a) => {
       const u = user(c, a.uid);
       const s = u?.sessions?.[a.sid];
       if (!u || u.disabled || !s || s.exp < now()) { if (s) delete u.sessions[a.sid]; return null; }
-      if (now() - s.last > 60000) s.last = now();
-      return { ...pubP(u), sid: a.sid };
+      if (now() - s.last > 60000) { s.last = now(); if (a.ip) s.lastIp = a.ip; }
+      return { ...pubP(u), sid: a.sid, via: s.via || "password", linkAllowed: linkAllowedFor(c, u), linkOptOut: !!u.linkOff, linkTotpBypass: !!settings(c).linkTotpBypass };
+    },
+
+    // ---- one-time login links ----
+    linkCreate: async (c, a) => {
+      const u = user(c, a.ctx.uid);
+      if (a.ctx.via === "link") fail("forbidden", "A link-login session cannot create more links");
+      if (!linkAllowedFor(c, u)) fail("link_disabled", "Link login is not enabled for this account");
+      if (a.allow !== true) fail("invalid", "You must tick the opt-in checkbox");
+      throttleCheck(c, "u:" + u.username);
+      if (!(await checkPw(String(a.password || "").slice(0, 200), u))) { throttleFail(c, "u:" + u.username, 5); fail("bad_credentials", "Current password is wrong"); }
+      sweepLinks(c);
+      const pending = Object.values(u.links || {}).filter((l) => linkStatus(l) === "unused");
+      if (pending.length >= 10) fail("too_many_links", "Too many unused links. Revoke some first.");
+      const s = settings(c);
+      const ttl = LINK_TTLS.includes(+a.ttl) ? +a.ttl : 10;
+      const sh = Math.min(LINK_SESSION_HOURS.includes(+a.sessionHours) ? +a.sessionHours : 1, s.linkSessionHours, s.sessionHours);
+      const skipTotp = !!(u.totp && a.skipTotp === true && s.linkTotpBypass);
+      const token = randomBytes(32).toString("base64url"); // 256 bits; never stored, only its hash
+      const id = rid(12), t = now();
+      (u.links ||= {})[id] = { id, hash: linkHash(token), created: t, exp: t + ttl * 60e3, skipTotp, sessionHours: sh, bad: 0 };
+      audit(c, u.username, "link_create", `${id.slice(0, 6)} ttl ${ttl}m, session ${sh}h, 2FA ${u.totp ? (skipTotp ? "skipped" : "required") : "n/a"}`, a.ctx.ip);
+      return { token, link: linkPub(u.links[id]) };
+    },
+    linkList: (c, a) => {
+      sweepLinks(c);
+      const u = user(c, a.ctx.uid);
+      return { links: Object.values(u.links || {}).sort((x, y) => y.created - x.created).map(linkPub), allowed: linkAllowedFor(c, u), optOut: !!u.linkOff };
+    },
+    linkRevoke: (c, a) => {
+      const u = user(c, a.ctx.uid), l = u.links?.[a.id];
+      if (l && !l.used && !l.revoked) { l.revoked = true; l.revokedAt = now(); audit(c, u.username, "link_revoked", String(a.id).slice(0, 6), a.ctx.ip); }
+      return { ok: true };
+    },
+    linkPref: (c, a) => {
+      const u = user(c, a.ctx.uid);
+      u.linkOff = !a.enabled;
+      if (u.linkOff) revokeLinks(c, u, "feature disabled", a.ctx.ip);
+      audit(c, u.username, "link_pref", a.enabled ? "enabled" : "disabled", a.ctx.ip);
+      return { optOut: !!u.linkOff };
+    },
+    linkRedeem: (c, a) => {
+      const tk = String(a.token || "").slice(0, 200), ip = a.ip || "?";
+      const ipKey = "link:" + ip;
+      throttleCheck(c, ipKey); throttleCheck(c, "link:*");
+      const hh = linkHash(tk);
+      let owner = null, l = null;
+      if (/^[A-Za-z0-9_-]{43}$/.test(tk)) for (const u of Object.values(c.state.users)) { for (const x of Object.values(u.links || {})) if (x.hash === hh) { owner = u; l = x; } }
+      const bad = (why) => { throttleFail(c, ipKey, 5); throttleFail(c, "link:*", 40); audit(c, owner?.username || "?", "link_failed", why, ip); fail("bad_link", "This link is invalid, expired or already used"); };
+      if (!l) return bad("unknown token");
+      if (l.revoked) return bad("revoked link " + l.id.slice(0, 6));
+      if (l.used) return bad("reused link " + l.id.slice(0, 6));
+      if (l.exp < now()) { sweepLinks(c); return bad("expired link " + l.id.slice(0, 6)); }
+      if (!linkAllowedFor(c, owner)) return bad("link login disabled for " + owner.username);
+      if (owner.totp && !l.skipTotp) {
+        if (!a.code) return { needTotp: true };
+        if (!totpOk(owner.totp, a.code)) {
+          throttleFail(c, ipKey, 5); throttleFail(c, "u:" + owner.username, 5);
+          l.bad = (l.bad || 0) + 1;
+          audit(c, owner.username, "link_failed", "bad 2FA code on link " + l.id.slice(0, 6), ip);
+          if (l.bad >= 5) { l.revoked = true; l.revokedAt = now(); audit(c, owner.username, "link_revoked", l.id.slice(0, 6) + " (too many bad codes)", ip); }
+          fail("bad_code", "Wrong 2FA code");
+        }
+      }
+      l.used = now(); l.usedIp = ip;
+      const ns = newSession(c, owner, { ip, ua: a.ua, via: "link", linkId: l.id, hours: l.sessionHours });
+      l.sid = ns.sid;
+      owner.lastLogin = now();
+      audit(c, owner.username, "link_used", `${l.id.slice(0, 6)} -> new session ${ns.sid.slice(0, 6)}`, ip);
+      return { user: pubP(owner), ...ns };
+    },
+    sweepLinks: (c) => { sweepLinks(c); return { ok: true }; },
+    adminSessions: (c, a) => {
+      needAdmin(a.ctx); sweepLinks(c);
+      const t = now();
+      return Object.values(c.state.users).sort((x, y) => x.createdAt - y.createdAt).map((u) => {
+        for (const [k, v] of Object.entries(u.sessions || {})) if (v.exp < t) delete u.sessions[k];
+        return { ...pub(u), linkOff: !!u.linkOff,
+          sessions: Object.values(u.sessions || {}).sort((x, y) => y.last - x.last).map((s) => ({ id: s.id, created: s.created, last: s.last, ip: s.ip, lastIp: s.lastIp || s.ip, ua: s.ua, exp: s.exp, via: s.via || "password" })),
+          links: Object.values(u.links || {}).filter((l) => linkStatus(l) === "unused").map(linkPub) };
+      });
+    },
+    adminKick: (c, a) => {
+      needAdmin(a.ctx);
+      const u = user(c, a.uid); if (!u) fail("no_user", "User not found");
+      if (a.sid) { if (u.sessions?.[a.sid]) { delete u.sessions[a.sid]; audit(c, a.ctx.username, "session_kick", `${u.username} session ${String(a.sid).slice(0, 6)}`, a.ctx.ip); } }
+      else { const n = Object.keys(u.sessions || {}).length; u.sessions = {}; revokeLinks(c, u, "kicked by admin", a.ctx.ip); audit(c, a.ctx.username, "session_kick", `${u.username} all sessions (${n})`, a.ctx.ip); }
+      return { ok: true };
+    },
+    adminRevokeLink: (c, a) => {
+      needAdmin(a.ctx);
+      const u = user(c, a.uid), l = u?.links?.[a.id];
+      if (l && !l.used && !l.revoked) { l.revoked = true; l.revokedAt = now(); audit(c, a.ctx.username, "link_revoked", `${u.username} link ${String(a.id).slice(0, 6)}`, a.ctx.ip); }
+      return { ok: true };
     },
 
     register: async (c, a) => {
@@ -192,6 +315,7 @@ export const directory = actor({
       if (!validPw(a.password)) fail("invalid", "Password must be 10+ chars");
       Object.assign(u, await hashPw(a.password));
       for (const k of Object.keys(u.sessions || {})) if (k !== a.ctx.sid) delete u.sessions[k];
+      revokeLinks(c, u, "password changed", a.ctx.ip);
       audit(c, u.username, "password_change", "other sessions signed out", a.ctx.ip);
       return { ok: true };
     },
@@ -352,10 +476,10 @@ export const directory = actor({
       const u = user(c, a.id); if (!u) fail("no_user", "User not found");
       const admins = Object.values(c.state.users).filter((x) => x.role === "admin" && !x.disabled);
       const last = admins.length === 1 && admins[0].id === u.id;
-      if (typeof a.disabled === "boolean") { if (last && a.disabled) fail("last_admin", "Cannot disable the last admin"); u.disabled = a.disabled; if (a.disabled) u.sessions = {}; }
+      if (typeof a.disabled === "boolean") { if (last && a.disabled) fail("last_admin", "Cannot disable the last admin"); u.disabled = a.disabled; if (a.disabled) { u.sessions = {}; revokeLinks(c, u, "user disabled", a.ctx.ip); } }
       if (a.role) { if (last && a.role !== "admin") fail("last_admin", "Cannot demote the last admin"); u.role = a.role === "admin" ? "admin" : "member"; }
-      if (a.password) { if (!validPw(a.password)) fail("invalid", "Password must be 10+ chars"); Object.assign(u, await hashPw(a.password)); u.sessions = {}; }
-      if (a.revokeSessions) u.sessions = {};
+      if (a.password) { if (!validPw(a.password)) fail("invalid", "Password must be 10+ chars"); Object.assign(u, await hashPw(a.password)); u.sessions = {}; revokeLinks(c, u, "password reset", a.ctx.ip); }
+      if (a.revokeSessions) { u.sessions = {}; revokeLinks(c, u, "sessions revoked", a.ctx.ip); }
       if (a.resetTotp) delete u.totp;
       if (a.unlock) { delete c.state.attempts["u:" + u.username]; }
       audit(c, a.ctx.username, "user_update", `${u.username} ${Object.keys(a).filter((k) => !["ctx", "id"].includes(k)).join(",")}`, a.ctx.ip);
@@ -407,6 +531,9 @@ export const directory = actor({
       for (const [k, t] of [["registrationOpen", "boolean"], ["historyDefault", "boolean"], ["maxFileMB", "number"], ["userQuotaMB", "number"], ["totalQuotaMB", "number"], ["retentionDays", "number"], ["maxMessages", "number"], ["sessionHours", "number"]]) {
         if (typeof a.s?.[k] === t) n[k] = t === "number" ? Math.max(0, Math.min(a.s[k], 1e6)) : a.s[k];
       }
+      if (typeof a.s?.linkTotpBypass === "boolean") n.linkTotpBypass = a.s.linkTotpBypass;
+      if (["off", "admins", "all"].includes(a.s?.linkLogin)) n.linkLogin = a.s.linkLogin;
+      if (typeof a.s?.linkSessionHours === "number") n.linkSessionHours = Math.max(1, Math.min(a.s.linkSessionHours, 720));
       if (typeof a.s?.instanceName === "string") n.instanceName = a.s.instanceName.trim().slice(0, 40) || "NodeBridge";
       if (["zh", "en"].includes(a.s?.defaultLang)) n.defaultLang = a.s.defaultLang;
       n.sessionHours = Math.max(1, Math.min(n.sessionHours ?? 12, 720));

@@ -28,6 +28,7 @@ import { h, icon, logo, toast, copy, saveBlob, dialog, confirmDlg, promptDlg, fi
 import { S, api, saveKeys } from "./state.js";
 import { renderSettings } from "./settings.js";
 import { renderAdmin } from "./admin.js";
+import { renderLink, takeLinkFromHash } from "./links.js";
 
 const LANGS = { javascript, typescript, python, bash, powershell, json, yaml, xml, css, sql, go, rust, java, c, cpp, csharp, php, ruby, markdown, dockerfile, ini, diff, plaintext };
 for (const [k, v] of Object.entries(LANGS)) hljs.registerLanguage(k, v);
@@ -72,10 +73,13 @@ function parseHash() {
 let routeSeq = 0;
 async function route() {
   const seq = ++routeSeq; S.seq = seq;
+  const rawHash = location.hash.replace(/^#\/?/, "");
+  if (rawHash.startsWith("link/")) takeLinkFromHash(rawHash.slice(5));
   const { parts, q } = parseHash();
   closeStream();
   document.title = S.status?.instanceName || "NodeBridge";
   if (!S.status.setup) return renderAuth("setup");
+  if (parts[0] === "link") return renderLink(() => route());
   if (parts[0] === "register") return renderAuth("register", q.get("code") || "");
   if (!S.user) {
     if (parts[0] === "r" && parts[1]) sessionStorage.setItem("nb.pending", location.hash);
@@ -556,4 +560,8 @@ function roomSettings(room) {
     { label: t("close") }, mine ? { label: t("save"), cls: "primary", fn: async () => { await api("rooms/update", { roomId: room.id, name: room.kind === "self" ? undefined : name.value, history: hist.checked }); S.route(); } } : null].filter(Boolean));
 }
 
+setInterval(async () => { // notice when an admin kicks this session
+  if (!S.user || document.hidden) return;
+  try { const m = await api("me"); if (!m.user && S.user) { S.user = null; location.hash = "#/login"; route(); toast(t("kickedOut"), "bad"); } } catch {}
+}, 15000);
 boot();

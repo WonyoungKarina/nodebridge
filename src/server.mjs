@@ -44,7 +44,7 @@ async function getUser(req) {
   const ck = p.uid + ":" + p.sid;
   const hit = sessCache.get(ck);
   if (hit && Date.now() - hit.at < 10000) return hit.u;
-  const u = await dir.session({ uid: p.uid, sid: p.sid });
+  const u = await dir.session({ uid: p.uid, sid: p.sid, ip: ipOf(req) });
   if (!u) { sessCache.delete(ck); return null; }
   sessCache.set(ck, { at: Date.now(), u });
   return u;
@@ -78,7 +78,7 @@ const errOut = (e) => ({ code: e.code || e.metadata?.code || "error", message: e
 
 // ---------- API ----------
 const need = (u) => { if (!u) throw E("unauthorized", "Please sign in", 401); return u; };
-const ctxOf = (u, req) => ({ uid: u.id, username: u.username, role: u.role, sid: u.sid, ip: ipOf(req) });
+const ctxOf = (u, req) => ({ uid: u.id, username: u.username, role: u.role, sid: u.sid, via: u.via, ip: ipOf(req) });
 const delKeys = (f) => Array.from({ length: f.chunks }, (_, i) => `f/${f.id}/${i}`);
 async function purge(files) {
   if (!s3Config()) return;
@@ -91,7 +91,7 @@ const members = async (roomId, uid) => {
 };
 
 const api = {
-  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.1.0" }),
+  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.2.0" }),
   setup: async (b, u, req, res) => {
     const want = Buffer.from(process.env.SETUP_TOKEN || ""), got = Buffer.from(String(b.setupToken || ""));
     if (!want.length || want.length !== got.length || !timingSafeEqual(want, got)) throw Object.assign(new Error("Invalid setup token"), { code: "forbidden", status: 403 });
@@ -115,12 +115,22 @@ const api = {
     setSession(req, res, { id: out.id, sid: out.sid, hours: out.hours });
     return { user: out };
   },
-  me: async (b, u) => ({ user: u ? { id: u.id, username: u.username, name: u.name, role: u.role, totp: u.totp, prefs: u.prefs } : null }),
+  me: async (b, u) => ({ user: u ? { id: u.id, username: u.username, name: u.name, role: u.role, totp: u.totp, prefs: u.prefs, via: u.via, linkAllowed: u.linkAllowed, linkOptOut: u.linkOptOut, linkTotpBypass: u.linkTotpBypass } : null }),
   password: async (b, u, req) => { await dir.changePassword({ ctx: ctxOf(need(u), req), old: b.old, password: b.password }); dropCache(u.id); return { ok: true }; },
   profile: async (b, u, req) => { const r = await dir.profileUpdate({ ctx: ctxOf(need(u), req), name: b.name }); dropCache(u.id); return { user: { id: r.id, username: r.username, name: r.name, role: r.role, totp: r.totp, prefs: r.prefs } }; },
   "prefs/set": async (b, u, req) => { const prefs = await dir.prefsSet({ ctx: ctxOf(need(u), req), prefs: b.prefs }); dropCache(u.id); return { prefs }; },
   sessions: async (b, u, req) => ({ sessions: await dir.sessionsList({ ctx: ctxOf(need(u), req) }) }),
-  "sessions/revoke": async (b, u, req) => { const r = await dir.sessionRevoke({ ctx: ctxOf(need(u), req), id: String(b.id) }); dropCache(u.id); return r; },
+  "sessions/revoke": async (b, u, req) => { const r = await dir.sessionRevoke({ ctx: ctxOf(need(u), req), id: String(b.id) }); dropCache(u.id); dropStreams(u.id, b.id === "others" ? "others:" + u.sid : b.id); return r; },
+  "link/create": async (b, u, req) => dir.linkCreate({ ctx: ctxOf(need(u), req), ...pick(b, "ttl", "sessionHours", "allow", "skipTotp", "password") }),
+  "link/list": async (b, u, req) => dir.linkList({ ctx: ctxOf(need(u), req) }),
+  "link/revoke": async (b, u, req) => dir.linkRevoke({ ctx: ctxOf(need(u), req), id: String(b.id) }),
+  "link/pref": async (b, u, req) => { const r = await dir.linkPref({ ctx: ctxOf(need(u), req), enabled: !!b.enabled }); dropCache(u.id); return r; },
+  "link/redeem": async (b, u, req, res) => {
+    const r = await dir.linkRedeem({ token: b.token, code: b.code, ip: ipOf(req), ua: uaOf(req) });
+    if (r.needTotp) return r;
+    setSession(req, res, { id: r.user.id, sid: r.sid, hours: r.hours });
+    return { user: { id: r.user.id, username: r.user.username, name: r.user.name, role: r.user.role, totp: r.user.totp, prefs: r.user.prefs, via: "link" } };
+  },
   export: async (b, u, req) => dir.exportMe({ ctx: ctxOf(need(u), req) }),
   "totp/begin": async (b, u, req) => dir.totpBegin({ ctx: ctxOf(need(u), req) }),
   "totp/enable": async (b, u, req) => { const r = await dir.totpEnable({ ctx: ctxOf(need(u), req), code: b.code }); dropCache(u.id); return r; },
@@ -175,7 +185,7 @@ const api = {
   "admin/overview": async (b, u, req) => ({ ...(await dir.adminOverview({ ctx: ctxOf(need(u), req) })), storage: !!s3Config(), settings: await dir.getSettings() }),
   "admin/users": async (b, u, req) => ({ users: await dir.adminUsers({ ctx: ctxOf(need(u), req) }) }),
   "admin/user/create": async (b, u, req) => ({ user: await dir.adminCreateUser({ ctx: ctxOf(need(u), req), ...pick(b, "username", "password", "name", "role") }) }),
-  "admin/user/update": async (b, u, req) => { const r = await dir.adminUpdateUser({ ctx: ctxOf(need(u), req), ...pick(b, "id", "disabled", "role", "password", "resetTotp", "unlock", "revokeSessions") }); dropCache(b.id); return { user: r }; },
+  "admin/user/update": async (b, u, req) => { const r = await dir.adminUpdateUser({ ctx: ctxOf(need(u), req), ...pick(b, "id", "disabled", "role", "password", "resetTotp", "unlock", "revokeSessions") }); dropCache(b.id); if (b.disabled || b.revokeSessions || b.password) dropStreams(b.id); return { user: r }; },
   "admin/user/delete": async (b, u, req) => { const r = await dir.adminDeleteUser({ ctx: ctxOf(need(u), req), id: b.id }); await purge(r.files); dropCache(b.id); return { ok: true }; },
   "admin/invites": async (b, u, req) => ({ invites: await dir.adminInvites({ ctx: ctxOf(need(u), req) }) }),
   "admin/invite/create": async (b, u, req) => ({ invite: await dir.adminCreateInvite({ ctx: ctxOf(need(u), req), ...pick(b, "role", "max", "days") }) }),
@@ -187,6 +197,9 @@ const api = {
   "admin/file/delete": async (b, u, req) => { const f = await dir.fileDelete({ ctx: ctxOf(need(u), req), id: b.id }); if (f) await purge([f]); return { ok: true }; },
   "admin/audit": async (b, u, req) => ({ audit: await dir.adminAudit({ ctx: ctxOf(need(u), req), q: b.q }) }),
   "admin/settings": async (b, u, req) => ({ settings: await dir.adminSetSettings({ ctx: ctxOf(need(u), req), s: b.settings }) }),
+  "admin/sessions": async (b, u, req) => ({ users: await dir.adminSessions({ ctx: ctxOf(need(u), req) }) }),
+  "admin/session/kick": async (b, u, req) => { const r = await dir.adminKick({ ctx: ctxOf(need(u), req), uid: String(b.uid), sid: b.sid ? String(b.sid) : undefined }); dropCache(b.uid); dropStreams(b.uid, b.sid); return r; },
+  "admin/link/revoke": async (b, u, req) => dir.adminRevokeLink({ ctx: ctxOf(need(u), req), uid: String(b.uid), id: String(b.id) }),
   "admin/unlock": async (b, u, req) => dir.adminUnlockAll({ ctx: ctxOf(need(u), req) }),
 };
 function pick(o, ...ks) { const r = {}; for (const k of ks) if (o[k] !== undefined) r[k] = o[k]; return r; }
@@ -210,6 +223,15 @@ async function unsubscribe(roomId, res) {
   s.clients.delete(res);
   if (!s.clients.size) { streams.delete(roomId); try { await s.conn.dispose(); } catch {} }
 }
+const live = new Set(); // { res, uid, sid }
+function dropStreams(uid, sid) {
+  for (const l of [...live]) {
+    if (l.uid !== uid) continue;
+    if (sid && sid.startsWith("others:") ? l.sid === sid.slice(7) : sid && l.sid !== sid) continue;
+    try { l.res.end(); } catch {}
+    live.delete(l);
+  }
+}
 async function handleStream(req, res, url) {
   const u = await getUser(req);
   if (!u) return send(res, 401, { code: "unauthorized", message: "Please sign in" });
@@ -218,12 +240,13 @@ async function handleStream(req, res, url) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
   res.write("retry: 2000\n\n");
   await subscribe(roomId, res);
+  const me = { res, uid: u.id, sid: u.sid }; live.add(me);
   const h = roomH(roomId);
   const ping = () => h.ping({ uid: u.id, name: u.username }).catch(() => {});
   ping();
-  const t1 = setInterval(() => { res.write(": hb\n\n"); }, 20000);
+  const t1 = setInterval(async () => { if (!(await getUser(req))) { dropStreams(u.id, u.sid); return; } res.write(": hb\n\n"); }, 20000);
   const t2 = setInterval(ping, 20000);
-  req.on("close", () => { clearInterval(t1); clearInterval(t2); unsubscribe(roomId, res); h.leave({ uid: u.id }).catch(() => {}); });
+  req.on("close", () => { live.delete(me); clearInterval(t1); clearInterval(t2); unsubscribe(roomId, res); h.leave({ uid: u.id }).catch(() => {}); });
 }
 
 // ---------- static ----------
@@ -263,7 +286,7 @@ const server = createServer(async (req, res) => {
       const fn = api[name];
       if (!fn) return send(res, 404, { code: "not_found", message: "Unknown endpoint" });
       const body = await readBody(req);
-      const user = ["status", "login", "register", "setup", "logout"].includes(name) ? null : await getUser(req);
+      const user = ["status", "login", "register", "setup", "logout", "link/redeem"].includes(name) ? null : await getUser(req);
       const out = await fn(body, user, req, res);
       return send(res, 200, out ?? {}, res.getHeader("Set-Cookie") ? { "set-cookie": res.getHeader("Set-Cookie") } : {});
     }
@@ -280,5 +303,5 @@ server.listen(PORT, () => console.log("NodeBridge listening on", PORT, cloud ? "
 
 // file retention sweep
 setInterval(async () => {
-  try { const old = await dir.expireFiles(); if (old.length) await purge(old); } catch (e) { console.error("sweep", e.message); }
+  try { await dir.sweepLinks(); const old = await dir.expireFiles(); if (old.length) await purge(old); } catch (e) { console.error("sweep", e.message); }
 }, 15 * 60 * 1000);
