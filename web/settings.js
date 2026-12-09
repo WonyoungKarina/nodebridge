@@ -5,10 +5,11 @@ import { h, icon, logo, toast, copy, saveBlob, dialog, confirmDlg, promptDlg, fi
 import { S, api, saveKeys, deviceOf } from "./state.js";
 import { linkSection } from "./links.js";
 import { savePrefs, signOut, beep } from "./main.js";
+import { renderAgent } from "./agent.js";
 
 const SECTIONS = [
   ["profile", "sProfile", "user"], ["appearance", "sAppearance", "brush"], ["security", "sSecurity", "shield"], ["sessions", "sSessions", "monitor"],
-  ["messaging", "sMessaging", "clock"], ["notifications", "sNotifications", "bell"], ["devices", "sDevices", "key"], ["files", "sFiles", "db"], ["data", "sData", "download"], ["instance", "sInstance", "server", true],
+  ["messaging", "sMessaging", "clock"], ["notifications", "sNotifications", "bell"], ["devices", "sDevices", "key"], ["agent", "sAgent", "server"], ["files", "sFiles", "db"], ["data", "sData", "download"], ["instance", "sInstance", "server", true],
 ];
 let flashT;
 const flash = () => { const f = document.querySelector(".savedflag"); if (!f) return; f.classList.add("on"); clearTimeout(flashT); flashT = setTimeout(() => f.classList.remove("on"), 1600); };
@@ -39,6 +40,7 @@ export async function renderSettings(section) {
 
 // ---------- sections ----------
 const SEC = {
+  agent: (el) => renderAgent(el),
   async profile(el) {
     const name = h("input", { class: "input", value: S.user.name || "", maxLength: 60, autocomplete: "name" });
     el.append(

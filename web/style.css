@@ -399,3 +399,9 @@ button:disabled{opacity:.45;cursor:default}
 .sharecard .btn.ghost{margin-top:10px}
 .sharecard form .btn.primary{margin-top:14px}
 @media (max-width:820px){.dlg.wide{width:calc(100vw - 16px)}.shrow .btn,.prow .btn{margin-left:auto}}
+.codebox{position:relative;margin:8px 0;border:1px solid var(--line);border-radius:var(--r);background:var(--code-bg)}
+.codebox pre{margin:0;padding:12px 84px 12px 12px;white-space:pre-wrap;word-break:break-all;font-size:.82em;max-height:260px;overflow:auto}
+.codebox .btn{position:absolute;right:8px;top:8px}
+.agentres{display:flex;flex-direction:column;gap:14px}.agentform{display:grid;gap:12px;max-width:34rem}
+.seg{display:flex;gap:6px;margin:6px 0}.agbadge .icon{width:12px;height:12px;margin-right:3px}
+details summary{cursor:pointer;margin:8px 0;color:var(--mute)}

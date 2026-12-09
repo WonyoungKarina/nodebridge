@@ -50,7 +50,8 @@ export function shareDialog(room, { invite } = {}) {
   const cbtn = h("button", { class: "btn primary", id: "sh-create", onclick: (e) => create(e.currentTarget) }, icon("link"), t("shareCreateBtn"));
   box.append(h("p", { class: "dlg-text" }, t("shareIntro")), guest.row, field(t("shareValid"), ttl), field(t("shareUses"), max), gopts, h("div", { class: "btnrow" }, cbtn),
     h("h4", { class: "sub3" }, t("shareActive")), list, h("h4", { class: "sub3" }, t("people")), people,
-    invite ? h("div", { class: "btnrow" }, h("button", { class: "btn sm ghost", onclick: () => invite(room) }, icon("key"), t("shareOldInvite"))) : null);
+    invite ? h("div", { class: "btnrow" }, h("button", { class: "btn sm ghost", onclick: () => invite(room) }, icon("key"), t("shareOldInvite"))) : null,
+    h("div", { class: "btnrow" }, h("a", { class: "btn sm ghost", href: "#/settings/agent", onclick: () => document.querySelectorAll("dialog").forEach((d) => d.remove()) }, icon("server"), t("agConnect"))));
   const d = dialog(t("shareRoom") + " · " + room.name, box, [{ label: t("close"), cls: "primary" }], { cls: "wide" });
   load(); loadPeople();
   return d;
@@ -77,13 +78,13 @@ export async function peopleList(room, box) {
     const kick = manage && !p.owner && !p.admin && p.id !== S.user.id ? h("button", { class: "btn sm danger", onclick: () => kickDlg(room, p, () => peopleList(room, box)) }, icon("logout"), t("kick")) : null;
     return h("div", { class: "prow" + (p.guest ? " isguest" : "") },
       avatar(p.name, "sm"),
-      h("div", { class: "grow" }, h("div", { class: "pname" }, h("b", {}, p.name), p.guest ? chip(t("guestBadge"), "warn") : null, p.owner ? chip(t("ownerBadge"), "accent") : p.admin ? chip(t("admin"), "accent") : null),
+      h("div", { class: "grow" }, h("div", { class: "pname" }, h("b", {}, p.name), p.agent ? chip(t("agentBadge"), "accent") : p.guest ? chip(t("guestBadge"), "warn") : null, p.owner ? chip(t("ownerBadge"), "accent") : p.admin ? chip(t("admin"), "accent") : null),
         p.guest && manage ? h("div", { class: "muted small" }, `${deviceOf(p.ua).label} · ${p.ip || "?"} · ${t("lastUsed")} ${fmtDT(p.last)} · ${t("viaLinkG")} ${String(p.linkId || "").slice(0, 6)} · ${permLabel(p.perm)}`) : null),
       kick);
   }));
 }
 function kickDlg(room, p, done) {
-  const ban = check("kk-ban", t("kickBan"), null, false);
+  const ban = check("kk-ban", t("kickBan"), null, !!p.agent);
   dialog(p.guest ? t("kickGuestTitle") : t("removeMember"), h("div", {}, h("p", { class: "dlg-text" }, p.guest ? t("kickGuestText", { n: p.name }) : t("removeMemberText", { n: p.name })), p.guest && p.linkId ? ban.row : null),
     [{ label: t("cancel") }, { label: p.guest ? t("kick") : t("removeMember"), cls: "danger-solid", fn: async () => { await api("rooms/kick", { roomId: room.id, uid: p.id, ban: ban.i.checked }); toast(t("kicked"), "ok"); done(); } }]);
 }

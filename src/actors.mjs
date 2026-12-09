@@ -84,6 +84,7 @@ const linkPub = (l) => ({ id: l.id, created: l.created, exp: l.exp, status: link
 
 // ---- room share links (guests enter one room, no account) ----
 const SHARE_TTLS = [10, 60, 1440, 10080]; // minutes
+const AGENT_TTLS = [10080, 43200, 129600, 525600]; // agent tokens: 7d, 30d, 90d, 365d
 const GUEST_HOURS = [1, 4, 12, 24, 168];
 const GUEST_PERMS = ["rw", "ro", "nofile"];
 const shareHash = (tok) => createHash("sha256").update("nb-share:" + tok).digest("hex");
@@ -98,7 +99,7 @@ function canShareRoom(c, r, u) {
 }
 function sharePub(c, l) {
   const r = c.state.rooms[l.roomId];
-  return { id: l.id, roomId: l.roomId, roomName: r?.name || "?", by: l.by, byId: l.uid, created: l.created, exp: l.exp, max: l.max, uses: l.uses, perm: l.perm, guest: !!l.guest, sessionHours: l.sessionHours, status: shareStatus(l), lastUsed: l.lastUsed || 0 };
+  return { id: l.id, roomId: l.roomId, roomName: r?.name || "?", by: l.by, byId: l.uid, created: l.created, exp: l.exp, max: l.max, uses: l.uses, perm: l.perm, guest: !!l.guest, ...(l.agent ? { agent: true, nick: l.nick } : {}), sessionHours: l.sessionHours, status: shareStatus(l), lastUsed: l.lastUsed || 0 };
 }
 function removeGuest(c, g, why, who, ip) {
   if (!g?.guest) return;
@@ -159,7 +160,7 @@ function totp(secret, t = now()) {
 }
 const totpOk = (secret, code) => [-1, 0, 1].some((d) => totp(secret, now() + d * 30000) === String(code).trim());
 
-const pub = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, disabled: !!u.disabled, createdAt: u.createdAt, lastLogin: u.lastLogin || 0, totp: !!u.totp, ...(u.guest ? { guest: { roomId: u.guest.roomId, perm: u.guest.perm } } : {}) });
+const pub = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, disabled: !!u.disabled, createdAt: u.createdAt, lastLogin: u.lastLogin || 0, totp: !!u.totp, ...(u.guest ? { guest: { roomId: u.guest.roomId, perm: u.guest.perm, ...(u.guest.agent ? { agent: true } : {}) } } : {}) });
 const pubP = (u) => ({ ...pub(u), prefs: prefsOf(u) });
 const validUser = (s) => /^[a-zA-Z0-9._-]{3,32}$/.test(s || "");
 const validPw = (s) => typeof s === "string" && s.length >= 10 && s.length <= 200;
@@ -321,7 +322,7 @@ export const directory = actor({
       const t = now();
       return Object.values(c.state.users).sort((x, y) => x.createdAt - y.createdAt).map((u) => {
         for (const [k, v] of Object.entries(u.sessions || {})) if (v.exp < t) delete u.sessions[k];
-        return { ...pub(u), linkOff: !!u.linkOff, ...(u.guest ? { guestRoom: c.state.rooms[u.guest.roomId]?.name || "?", guestLink: String(u.guest.linkId || "").slice(0, 6) } : {}),
+        return { ...pub(u), linkOff: !!u.linkOff, ...(u.guest ? { guestRoom: c.state.rooms[u.guest.roomId]?.name || "?", guestLink: String(u.guest.linkId || "").slice(0, 6), ...(u.guest.agent ? { agent: true } : {}) } : {}),
           sessions: Object.values(u.sessions || {}).sort((x, y) => y.last - x.last).map((s) => ({ id: s.id, created: s.created, last: s.last, ip: s.ip, lastIp: s.lastIp || s.ip, ua: s.ua, exp: s.exp, via: s.via || "password" })),
           links: Object.values(u.links || {}).filter((l) => linkStatus(l) === "unused").map(linkPub) };
       });
@@ -464,7 +465,7 @@ export const directory = actor({
         const u = c.state.users[id]; if (!u) return null;
         const g = u.guest;
         const ss = Object.values(u.sessions || {}).sort((x, y) => y.last - x.last)[0];
-        return { id, name: g ? u.name : u.username, display: u.name, guest: !!g, owner: r.createdBy === id, admin: u.role === "admin", joined,
+        return { id, name: g ? u.name : u.username, display: u.name, guest: !!g, agent: !!g?.agent, owner: r.createdBy === id, admin: u.role === "admin", joined,
           ...(manage && g ? { perm: g.perm, linkId: g.linkId, ua: ss?.ua || g.ua || "", ip: ss?.lastIp || g.ip || "", last: ss?.last || g.joined, exp: ss?.exp || 0 } : {}) };
       }).filter(Boolean).sort((x, y) => (y.owner - x.owner) || (x.guest - y.guest) || x.joined - y.joined);
     },
@@ -472,18 +473,21 @@ export const directory = actor({
       const u = user(c, a.ctx.uid), r = c.state.rooms[a.roomId];
       if (!canShareRoom(c, r, u)) fail("share_disabled", "You cannot share this room");
       const s = settings(c), t = now();
-      const guest = a.guest === true;
+      const agent = a.agent === true;
+      const guest = a.guest === true || agent;
       if (guest && !s.guestEntry) fail("guest_disabled", "Entering without an account is turned off on this instance");
-      const ttl = SHARE_TTLS.includes(+a.ttl) ? +a.ttl : 60;
-      const max = Math.max(1, Math.min(Math.floor(+a.max) || 1, 1000));
+      const ttl = agent ? (AGENT_TTLS.includes(+a.ttl) ? +a.ttl : 43200) : SHARE_TTLS.includes(+a.ttl) ? +a.ttl : 60;
+      const max = agent ? 1000 : Math.max(1, Math.min(Math.floor(+a.max) || 1, 1000));
+      const nick = agent ? String(a.nick || "Agent").trim().replace(/\s+/g, " ").slice(0, 24) : "";
+      if (agent && !validNick(nick)) fail("bad_nick", "Pick a name (1-24 characters)");
       const perm = GUEST_PERMS.includes(a.perm) ? a.perm : "rw";
-      const sessionHours = Math.min(GUEST_HOURS.includes(+a.sessionHours) ? +a.sessionHours : 12, s.guestSessionHoursMax);
+      const sessionHours = Math.min(agent ? 168 : GUEST_HOURS.includes(+a.sessionHours) ? +a.sessionHours : 12, s.guestSessionHoursMax);
       sweepGuests(c);
       if (Object.values(shares(c)).filter((l) => l.roomId === r.id && shareStatus(l) === "active").length >= 20) fail("too_many_links", "Too many active links for this room. Revoke some first.");
       const token = randomBytes(32).toString("base64url");
       const id = rid(12);
-      shares(c)[id] = { id, roomId: r.id, uid: u.id, by: u.username, hash: shareHash(token), created: t, exp: t + ttl * 60e3, max, uses: 0, perm, guest, sessionHours, bad: 0 };
-      audit(c, u.username, "room_link_create", `${id.slice(0, 6)} room "${r.name}" ${ttl}m, uses ${max}, ${guest ? "guests " + perm + " " + sessionHours + "h" : "members only"}`, a.ctx.ip);
+      shares(c)[id] = { id, roomId: r.id, uid: u.id, by: u.username, hash: shareHash(token), created: t, exp: t + ttl * 60e3, max, uses: 0, perm, guest, sessionHours, bad: 0, ...(agent ? { agent: true, nick } : {}) };
+      audit(c, u.username, "room_link_create", `${agent ? "AGENT " + nick + " " : ""}${id.slice(0, 6)} room "${r.name}" ${ttl}m, uses ${max}, ${guest ? "guests " + perm + " " + sessionHours + "h" : "members only"}`, a.ctx.ip);
       return { token, link: sharePub(c, shares(c)[id]) };
     },
     shareList: (c, a) => {
@@ -531,7 +535,7 @@ export const directory = actor({
       if (!r) return bad("room gone for link " + l.id.slice(0, 6));
       if (st !== "active") return bad(`${st} link ${l.id.slice(0, 6)}`);
       const s = settings(c);
-      return { roomId: r.id, roomName: r.name, perm: l.perm, guest: !!l.guest && !!s.guestEntry, max: l.max, uses: l.uses, exp: l.exp, by: l.by };
+      return { roomId: r.id, roomName: r.name, perm: l.perm, guest: !!l.guest && !!s.guestEntry, ...(l.agent ? { agent: true, nick: l.nick } : {}), max: l.max, uses: l.uses, exp: l.exp, by: l.by };
     },
     shareRedeem: (c, a) => {
       const ip = a.ip || "?", s = settings(c);
@@ -552,7 +556,17 @@ export const directory = actor({
         return { joined: true, roomId: r.id };
       }
       if (!l.guest || !s.guestEntry) return bad("guests not allowed on link " + l.id.slice(0, 6));
+      if (l.agent) { // agent token: reuse this agent's guest identity so a re-login does not duplicate or collide
+        const old = Object.values(c.state.users).find((x) => x.guest?.linkId === l.id && x.guest.agent && r.members[x.id]);
+        if (old) {
+          const hrs = Math.min(l.sessionHours, s.guestSessionHoursMax);
+          const ns = newSession(c, old, { ip, ua: a.ua, via: "room-link", linkId: l.id, hours: hrs });
+          l.lastUsed = now();
+          return { user: pubP(old), roomId: r.id, ...ns };
+        }
+      }
       throttleCheck(c, "guestmk:" + ip);
+      if (l.agent) a = { ...a, nickname: l.nick };
       if (!validNick(a.nickname)) fail("bad_nick", "Pick a nickname (1-24 characters)");
       const nick = a.nickname.trim().replace(/\s+/g, " ");
       const low = nick.toLowerCase();
@@ -561,7 +575,7 @@ export const directory = actor({
       if (Object.values(c.state.users).filter((x) => x.guest?.roomId === r.id).length >= 50) fail("room_full", "Too many guests in this room");
       const id = rid(12), t = now();
       const hours = Math.min(l.sessionHours, s.guestSessionHoursMax);
-      const g = c.state.users[id] = { id, username: "~" + rid(8), name: nick, role: "guest", createdAt: t, ver: 1, sessions: {}, guest: { roomId: r.id, perm: l.perm, linkId: l.id, joined: t, ip, ua: String(a.ua || "").slice(0, 300) } };
+      const g = c.state.users[id] = { id, username: "~" + rid(8), name: nick, role: "guest", createdAt: t, ver: 1, sessions: {}, guest: { roomId: r.id, perm: l.perm, linkId: l.id, ...(l.agent ? { agent: true } : {}), joined: t, ip, ua: String(a.ua || "").slice(0, 300) } };
       r.members[id] = t;
       const ns = newSession(c, g, { ip, ua: a.ua, via: "room-link", linkId: l.id, hours });
       l.uses++; l.lastUsed = t;
@@ -735,7 +749,7 @@ export const room = actor({
     },
     post: (c, a) => {
       const t = now();
-      const m = { id: rid(14), seq: ++c.state.seq, ts: t, from: a.from, fromName: a.fromName, ...(a.guest ? { g: 1 } : {}), iv: a.iv, ct: a.ct, exp: a.ttl ? t + Math.min(a.ttl, 7 * 86400) * 1000 : 0 };
+      const m = { id: rid(14), seq: ++c.state.seq, ts: t, from: a.from, fromName: a.fromName, ...(a.guest ? { g: 1 } : {}), ...(a.agent ? { bot: 1 } : {}), iv: a.iv, ct: a.ct, exp: a.ttl ? t + Math.min(a.ttl, 7 * 86400) * 1000 : 0 };
       if (c.state.history) {
         c.state.messages.push(m);
         c.state.messages = c.state.messages.filter((x) => !x.exp || x.exp > t);

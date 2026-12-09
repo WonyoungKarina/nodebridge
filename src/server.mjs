@@ -62,7 +62,7 @@ const clearSession = (res) => res.setHeader("Set-Cookie", "nb_session=; HttpOnly
 // ---------- helpers ----------
 function send(res, code, obj, headers = {}) {
   const body = JSON.stringify(obj);
-  res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store", ...headers });
+  res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow", ...headers });
   res.end(body);
 }
 function readBody(req, limit = 400_000) {
@@ -92,7 +92,7 @@ const members = async (roomId, uid) => {
 };
 
 const api = {
-  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.3.0" }),
+  status: async () => ({ ...(await dir.status()), storage: !!s3Config(), version: "2.5.0" }),
   setup: async (b, u, req, res) => {
     const want = Buffer.from(process.env.SETUP_TOKEN || ""), got = Buffer.from(String(b.setupToken || ""));
     if (!want.length || want.length !== got.length || !timingSafeEqual(want, got)) throw Object.assign(new Error("Invalid setup token"), { code: "forbidden", status: 403 });
@@ -152,7 +152,7 @@ const api = {
   },
   "rooms/members": async (b, u, req) => { await members(b.roomId, need(u).id); return { members: await dir.roomPeople({ ctx: ctxOf(u, req), roomId: b.roomId }) }; },
   "rooms/kick": async (b, u, req) => { const r = await dir.roomKick({ ctx: ctxOf(need(u), req), roomId: String(b.roomId), uid: String(b.uid), ban: !!b.ban }); dropCache(b.uid); dropStreams(b.uid); return r; },
-  "share/create": async (b, u, req) => dir.shareCreate({ ctx: ctxOf(need(u), req), ...pick(b, "roomId", "ttl", "max", "perm", "guest", "sessionHours") }),
+  "share/create": async (b, u, req) => dir.shareCreate({ ctx: ctxOf(need(u), req), ...pick(b, "roomId", "ttl", "max", "perm", "guest", "sessionHours", "agent", "nick") }),
   "share/list": async (b, u, req) => ({ links: await dir.shareList({ ctx: ctxOf(need(u), req), roomId: String(b.roomId) }) }),
   "share/revoke": async (b, u, req) => { const r = await dir.shareRevoke({ ctx: ctxOf(need(u), req), id: String(b.id), kickGuests: !!b.kickGuests }); for (const g of r.kicked) { dropCache(g); dropStreams(g); } return r; },
   "share/peek": async (b, u, req) => dir.sharePeek({ token: b.token, ip: ipOf(req) }),
@@ -171,7 +171,7 @@ const api = {
     need(u); await members(b.roomId, u.id);
     if (typeof b.ct !== "string" || typeof b.iv !== "string" || b.ct.length > 300_000) throw E("invalid", "Bad message");
     if (u.guest && u.guest.perm === "ro") throw E("forbidden", "This link is read-only", 403);
-    return { message: await roomH(b.roomId).post({ from: u.id, fromName: u.guest ? u.name : u.username, guest: !!u.guest, iv: b.iv, ct: b.ct, ttl: b.ttl || 0 }) };
+    return { message: await roomH(b.roomId).post({ from: u.id, fromName: u.guest ? u.name : u.username, guest: !!u.guest, agent: !!u.guest?.agent, iv: b.iv, ct: b.ct, ttl: b.ttl || 0 }) };
   },
   "rooms/delete-message": async (b, u) => { await members(b.roomId, need(u).id); return roomH(b.roomId).remove({ id: b.id, uid: u.id, admin: u.role === "admin" }); },
   "rooms/clear": async (b, u, req) => {
@@ -266,7 +266,7 @@ async function handleStream(req, res, url) {
 // ---------- static ----------
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".ps1": "text/plain; charset=utf-8" };
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://s3.filebase.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-const SEC = { "content-security-policy": CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "permissions-policy": "camera=(), microphone=(), geolocation=()" };
+const SEC = { "x-robots-tag": "noindex, nofollow, noarchive", "content-security-policy": CSP, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", "permissions-policy": "camera=(), microphone=(), geolocation=()" };
 async function serveStatic(req, res, url) {
   let p = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
   let file = p === "/" ? "/index.html" : p;
@@ -287,9 +287,32 @@ async function serveStatic(req, res, url) {
   res.end(data);
 }
 
+// ---------- agent downloads (CLI + guides): NOT public. Need a signed-in session or an agent token ----------
+const AGENT_FILES = { "nba.mjs": "nodebridge-agent.mjs", "guide.md": "guide.md", "AGENTS.snippet.md": "AGENTS.snippet.md", "SKILL.md": "SKILL.md" };
+async function serveAgent(req, res, url) {
+  const name = url.pathname.slice("/agent/".length);
+  const H = { ...SEC, "cache-control": "no-store" };
+  const file = AGENT_FILES[name];
+  const deny = () => { res.writeHead(401, { ...H, "content-type": "text/plain" }); res.end("Unauthorized"); };
+  if (!file) { res.writeHead(404, H); return res.end("Not found"); }
+  let ok = false;
+  const user = await getUser(req).catch(() => null);
+  if (user && !user.guest) ok = true;
+  if (!ok) {
+    const m = /^Bearer\s+([A-Za-z0-9_-]{43})$/.exec(String(req.headers.authorization || ""));
+    if (m) { try { const pk = await dir.sharePeek({ token: m[1], ip: ipOf(req) }); ok = !!pk.agent; } catch {} }
+  }
+  if (!ok) return deny();
+  const data = await readFile(join(ROOT, "agent", file));
+  res.writeHead(200, { ...H, "content-type": name.endsWith(".md") ? "text/markdown; charset=utf-8" : "text/javascript; charset=utf-8" });
+  res.end(data);
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   try {
+    if (url.pathname === "/robots.txt") { res.writeHead(200, { "content-type": "text/plain", "x-robots-tag": "noindex, nofollow" }); return res.end("User-agent: *\nDisallow: /\n"); }
+    if (url.pathname.startsWith("/agent/") && (req.method === "GET" || req.method === "HEAD")) return await serveAgent(req, res, url);
     if (url.pathname === "/healthz") { res.writeHead(200); return res.end("ok"); }
     if (url.pathname === "/api/stream" && req.method === "GET") return await handleStream(req, res, url);
     if (url.pathname.startsWith("/api/")) {
